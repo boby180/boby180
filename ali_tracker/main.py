@@ -63,9 +63,13 @@ def selftest(report: str) -> int:
         timer = QTimer()
         timer.timeout.connect(lambda: got and app.quit())
         timer.start(100)
-        QTimer.singleShot(30000, app.quit)
+        limit = QTimer()
+        limit.setSingleShot(True)
+        limit.timeout.connect(app.quit)
+        limit.start(30000)
         app.exec()
-        timer.stop()                          # אחרת הוא סוגר גם את הבדיקה הבאה
+        timer.stop()                          # אחרת הם סוגרים גם את הבדיקה הבאה
+        limit.stop()
         log = (cache / "errors.log").read_text(encoding="utf-8") if (cache / "errors.log").exists() else ""
         lines.append(f"image: {'ok ' + str(Path(got[0]).stat().st_size) + ' bytes' if got and got[0] else 'FAILED'}"
                      + (f"\n{log}" if log else ""))
@@ -82,8 +86,12 @@ def selftest(report: str) -> int:
         fetcher.done.connect(lambda got: (res.append(f"ok {got}"), app.quit()))
         fetcher.failed.connect(lambda msg: (res.append(f"could not fetch ({msg})"), app.quit()))
         fetcher.fetch()
-        QTimer.singleShot(45000, app.quit)
+        limit = QTimer()
+        limit.setSingleShot(True)
+        limit.timeout.connect(app.quit)
+        limit.start(45000)
         app.exec()
+        limit.stop()
         lines.append(f"rate: {res[0] if res else 'no answer'}")
     except Exception:
         lines.append("rate: FAILED\n" + traceback.format_exc())

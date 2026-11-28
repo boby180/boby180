@@ -125,13 +125,18 @@ def _serve(routes: dict[str, tuple[int, str]]):
 
 
 def _wait(app, cond, ms=5000):
+    """מריץ את לולאת האירועים עד שהתנאי מתקיים. שני הטיימרים נעצרים בסוף, כדי שטיימר
+    שנשאר לא יסגור את הלולאה באמצע הבדיקה הבאה."""
     from PySide6.QtCore import QTimer
-    t = QTimer()
-    t.timeout.connect(lambda: cond() and app.quit())
-    t.start(30)
-    QTimer.singleShot(ms, app.quit)
+    poll, limit = QTimer(), QTimer()
+    poll.timeout.connect(lambda: cond() and app.quit())
+    limit.setSingleShot(True)
+    limit.timeout.connect(app.quit)
+    poll.start(30)
+    limit.start(ms)
     app.exec()
-    t.stop()
+    poll.stop()
+    limit.stop()
 
 
 @pytest.mark.real_rates
@@ -332,11 +337,7 @@ def test_images_download_with_fallback(tmp_path):
         got = {}
         for name in ("good.jpg", "small.jpg", "none.gif"):
             loader.get(base + name, lambda p, n=name: got.__setitem__(n, p))
-        QTimer.singleShot(3000, app.quit)
-        t = QTimer()
-        t.timeout.connect(lambda: len(got) == 3 and app.quit())
-        t.start(50)
-        app.exec()
+        _wait(app, lambda: len(got) == 3, 3000)
     finally:
         images.candidates = orig
         srv.shutdown()
