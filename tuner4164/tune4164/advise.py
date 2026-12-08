@@ -408,7 +408,7 @@ TACHO_OFF = "מצב טאכו כבוי"
 
 
 def tacho_mode_off(mode: str, gains: dict, adv: Advice) -> bool:
-    """Step 0 in PIV: the velocity loop must use the tacho at all (CG bit 6). Returns True when it does not."""
+    """Step 0 in PIV: the velocity loop must use the tacho at all (CG bit 9). Returns True when it does not."""
     cg = gains.get("CG")
     if mode != "PIV" or cg is None or cg >> CG_TACHO_BIT & 1:
         return False
@@ -494,7 +494,7 @@ def _sensor_checks(tm, gains: dict, adv: Advice) -> bool:
 
 
 def no_tacho_cg(gains: dict, adv: Advice) -> None:
-    """A rotator without a tacho must not have the velocity loop on the analog input (CG bit 6)."""
+    """A rotator without a tacho must not have the velocity loop on the analog input (CG bit 9)."""
     cg = gains.get("CG")
     if cg is None or not cg >> CG_TACHO_BIT & 1:
         return

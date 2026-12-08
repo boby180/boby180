@@ -19,10 +19,11 @@ GAIN_SETS = (1, 2, 3)
 TUNING_KEYS = [f"{k}[{i}]" for k in ("KP", "KI", "KD") for i in GAIN_SETS] + ["IS", "ER", "TR", "TL", "FF[1]", "FF[2]", "AS", "AG", "AF", "CG"]
 # CG bit 3 (zero based) selects the control scheme (Users Manual chapter 6); set = PID, clear = PIV.
 CG_PID_BIT = 3
-# CG bit 6 = "Use Analog Input (AI) as Velocity Feedback (Tacho Mode)". Not in the manual's text: the SC-Shell
-# Configuration dialog lists the CG bits in order (bit 3 = PID and bit 7 = dual loop are documented, and they
-# are the 4th and 8th boxes), the tacho box is the 7th, and every PRM with a working tacho had it set.
-CG_TACHO_BIT = 6
+# CG bit 9 = "Use Analog Input (AI) as Velocity Feedback (Tacho Mode)". Not in the manual's text; found from real
+# PRMs: ticking the box in SC-Shell changed CG 28739 -> 8417859 (bits 9 and 23 added; 23 is something else, a
+# working tacho axis on another controller has 29283 = bit 9 without 23), and a rotator without a tacho whose box
+# is clear has CG=28739 (bit 6 set, bit 9 clear). An earlier version wrongly used bit 6.
+CG_TACHO_BIT = 9
 
 _LINE = re.compile(r"^\s*([A-Z])\s*([A-Z]{2})\s*(?:\[\s*(\d+)\s*\])?\s*=\s*(-?\d+)\s*$")
 

@@ -616,8 +616,8 @@ def test_as_change_shows_no_percent():
 def test_tacho_mode_off_is_reported_before_anything_else():
     from tune4164.analysis import TachoMetrics
     tm = TachoMetrics(gain=0.16, correlation=0.9997, residual_pct=2, still_offset=175, ok=True)
-    adv = advise("PIV", "full", {**FULL_GAINS, "CG": 28739 & ~64, "AS": 2033, "AG": -12341, "AF": 11}, Analysis(tacho=tm))
-    assert adv.primary.items() == [("CG", 28675, 28739)] and len(adv.changes) == 1
+    adv = advise("PIV", "full", {**FULL_GAINS, "CG": 28739, "AS": 2033, "AG": -12341, "AF": 11}, Analysis(tacho=tm))
+    assert adv.primary.items() == [("CG", 28739, 29251)] and len(adv.changes) == 1
     assert adv.warnings[0].startswith("מצב טאכו כבוי") and not adv.primary.show_percent
 
 
@@ -625,10 +625,11 @@ def test_tacho_mode_on_goes_on_to_the_sensor():
     from tune4164.analysis import TachoMetrics
     from tune4164.prm import parse_prm
     tm = TachoMetrics(gain=1.0, correlation=0.9999, residual_pct=1, still_offset=0.5, ok=True)
-    adv = advise("PIV", "full", {**FULL_GAINS, "CG": 28739, "AS": 2033, "AG": -12341, "AF": 11}, Analysis(tacho=tm))
+    adv = advise("PIV", "full", {**FULL_GAINS, "CG": 8417859, "AS": 2033, "AG": -12341, "AF": 11}, Analysis(tacho=tm))
     assert not any(w.startswith("מצב טאכו כבוי") for w in adv.warnings)
-    prm = parse_prm("XCG=28739\nYCG=28675\n")
-    assert prm.tacho_mode("X") is True and prm.tacho_mode("Y") is False and prm.tacho_mode("Z") is None
+    prm = parse_prm("XCG=8417859\nYCG=28739\nWCG=29283\n")
+    assert prm.tacho_mode("X") is True and prm.tacho_mode("Y") is False and prm.tacho_mode("W") is True \
+        and prm.tacho_mode("Z") is None
 
 
 def test_pid_axis_needs_no_tacho_mode():
@@ -671,7 +672,7 @@ def test_explain_tells_the_stage_and_what_to_expect():
     from tune4164.analysis import TachoMetrics
     from tune4164.help import explain
     tm = TachoMetrics(gain=0.16, correlation=0.9997, residual_pct=2, still_offset=None, offset_manual=True, ok=True)
-    adv = advise("PIV", "full", {**FULL_GAINS, "CG": 28739, "AS": 2029, "AG": -11012, "AF": 11}, Analysis(tacho=tm))
+    adv = advise("PIV", "full", {**FULL_GAINS, "CG": 29283, "AS": 2029, "AG": -11012, "AF": 11}, Analysis(tacho=tm))
     text = explain(adv, axis="X")
     assert "שלב 1" in text and "XAG" in text and "מה לצפות בהקלטה הבאה" in text
     assert "עדיין אין ניתוח" in explain(None)
@@ -708,7 +709,7 @@ def test_user_window_and_settle_time_are_used():
 def test_one_step_offset_is_ignored_and_ag_comes_first():
     """Y axis: AS 2030 -> 2029 was advised (one A/D step) while the tacho gain was far off."""
     from tune4164.analysis import TachoMetrics
-    gains = {**FULL_GAINS, "CG": 28739, "AS": 2030, "AG": -12341, "AF": 11}
+    gains = {**FULL_GAINS, "CG": 29283, "AS": 2030, "AG": -12341, "AF": 11}
     step = 12341 / 2048                                          # one A/D step in reading units (~6)
     tm = TachoMetrics(gain=0.2, correlation=0.9997, residual_pct=2, still_offset=step * 1.1, ratio=5.0,
                       top_speed=20000, ok=True)
@@ -720,7 +721,7 @@ def test_one_step_offset_is_ignored_and_ag_comes_first():
 def test_real_offset_still_comes_before_ag():
     """560-1: +55 at standstill, about 10 A/D steps and 1.7% of the top speed after the gain fix."""
     from tune4164.analysis import TachoMetrics
-    gains = {**FULL_GAINS, "CG": 28739, "AS": 2038, "AG": -11012, "AF": 11}
+    gains = {**FULL_GAINS, "CG": 29283, "AS": 2038, "AG": -11012, "AF": 11}
     tm = TachoMetrics(gain=0.162, correlation=0.9997, residual_pct=2, still_offset=55, ratio=6.17,
                       top_speed=20000, ok=True)
     adv = advise("PIV", "full", gains, Analysis(tacho=tm))
@@ -910,7 +911,7 @@ def test_no_tacho_skips_sensor_stage_and_warns_on_cg():
     moving = (t > 1) & (t < 3)
     an = Analysis(move=move_metrics(t, pe, moving, tr=50))
     gains = {"KP[1]": 20, "KP[2]": 20, "KP[3]": 10, "KI[1]": 50, "KI[2]": 50, "KI[3]": 10,
-             "KD[1]": 10000, "KD[2]": 10000, "KD[3]": 12000, "TR": 50, "CG": 28739}
+             "KD[1]": 10000, "KD[2]": 10000, "KD[3]": 12000, "TR": 50, "CG": 29283}
     blocked = advise("PIV", "full", gains, an)
     assert any("לא נבדק" in f for f in blocked.findings)
     free = advise("PIV", "full", gains, an, no_tacho=True)
