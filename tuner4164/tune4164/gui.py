@@ -216,6 +216,11 @@ class MainWindow(QMainWindow):
         self.offset_ok.setToolTip("נשמר לכל מסובב וציר. מסמנים כשבדקתם ב-SC-Shell ש-AI מראה 0 כשהציר עומד.")
         self.offset_ok.toggled.connect(self._offset_ok_toggled)
         form.addRow(self.offset_ok)
+        self.no_tacho = QCheckBox("מסובב בלי טאכו (לולאת המהירות מהאנקודר)")
+        self.no_tacho.setToolTip("נשמר לכל מסובב וציר. מדלגים על בדיקת הטאכו, ההקלטה הסטנדרטית בלי Analog Input, "
+                                 "ואת המשחק מודדים בבדיקת הדחיפה ביד.")
+        self.no_tacho.toggled.connect(self._no_tacho_toggled)
+        form.addRow(self.no_tacho)
         self.req_win = QSpinBox()
         self.req_win.setRange(0, 100_000_000)
         self.req_win.setSpecialValueText("לפי TR מה-PRM")
@@ -462,13 +467,13 @@ class MainWindow(QMainWindow):
         self._update_cols_summary()
         roles = {r: self.rec.guess(r) for r in ("reference", "error", "velocity", "tacho")}
         act_i = self.rec.guess("actual")
-        if act_i is not None and looks_like_push(self.rec.time, self.rec.data[:, act_i].astype(float),
-                                                 None if roles["tacho"] is None else
-                                                 self.rec.data[:, roles["tacho"]].astype(float),
-                                                 None if (vr := self.rec.guess("velocity_ref")) is None else
-                                                 self.rec.data[:, vr].astype(float)):
+        col = lambda i: None if i is None else self.rec.data[:, i].astype(float)  # noqa: E731
+        notacho = self.no_tacho.isChecked()
+        if act_i is not None and looks_like_push(self.rec.time, col(act_i), None if notacho else col(roles["tacho"]),
+                                                 col(self.rec.guess("velocity_ref")), col(self.rec.guess("command")),
+                                                 no_tacho=notacho):
             self.test.setCurrentIndex(self.test.findData("push"))   # motor off, the slide pushed by hand
-        elif roles["tacho"] is not None and roles["reference"] is None and roles["error"] is None:
+        elif not notacho and roles["tacho"] is not None and roles["reference"] is None and roles["error"] is None:
             self.test.setCurrentIndex(self.test.findData("tacho"))  # a sensor-vs-encoder recording
         else:
             self.test.setCurrentIndex(self.test.findData("full"))
@@ -501,6 +506,14 @@ class MainWindow(QMainWindow):
             self.prefs.setValue(f"req_settle/{key}", self.req_settle.value())
             self.prefs.setValue(f"req_backlash/{key}", self.req_backlash.value())
 
+    def _no_tacho_key(self) -> str:
+        return f"no_tacho/{self.unit.currentText()}/{self.axis.currentText()}"
+
+    def _no_tacho_toggled(self, on: bool) -> None:
+        if hasattr(self, "unit"):
+            self.prefs.setValue(self._no_tacho_key(), "1" if on else "0")
+        self.offset_ok.setEnabled(not on)
+
     def _offset_ok_toggled(self, on: bool) -> None:
         if hasattr(self, "unit"):
             self.prefs.setValue(self._offset_key(), "1" if on else "0")
@@ -510,6 +523,11 @@ class MainWindow(QMainWindow):
             self.offset_ok.blockSignals(True)
             self.offset_ok.setChecked(self.prefs.value(self._offset_key(), "0") == "1")
             self.offset_ok.blockSignals(False)
+            if hasattr(self, "no_tacho"):
+                self.no_tacho.blockSignals(True)
+                self.no_tacho.setChecked(self.prefs.value(self._no_tacho_key(), "0") == "1")
+                self.no_tacho.blockSignals(False)
+                self.offset_ok.setEnabled(not self.no_tacho.isChecked())
             key = f"{self.unit.currentText()}/{axis}"
             self._loading_req = True
             self.req_win.setValue(int(self.prefs.value(f"req_win/{key}", 0) or 0))
@@ -567,6 +585,9 @@ class MainWindow(QMainWindow):
         an = Analysis()
         gains = self._gains()
         vel, tacho, vref = self._col("velocity"), self._col("tacho"), self._col("velocity_ref")
+        notacho = self.no_tacho.isChecked()
+        if notacho:
+            tacho = None
         if test == "push":
             self._analyze_push(t, act, tacho, cmd, gains, an, remember)
             return
@@ -587,7 +608,7 @@ class MainWindow(QMainWindow):
                 win = self.req_win.value() or gains.get("TR")
                 an.move = move_metrics(t, pe, moving, vref=vref, pos=act, cmd=cmd, tr=win,
                                        settle_limit=self.req_settle.value(), window_from_tr=self.req_win.value() == 0)
-        if test == "full" and vel is not None and tacho is not None:
+        if test == "full" and vel is not None and tacho is not None and not notacho:
             an.tacho = tacho_metrics(vel, tacho, t=t, vref=vref)
         if test == "tacho":
             if vel is None and act is not None:
@@ -615,8 +636,14 @@ class MainWindow(QMainWindow):
             pa43 = self.prm.get(self.axis.currentText(), "PA[43]")
             an.backlash = backlash_metrics(t, act, tacho, an.tacho.ratio, an.tacho.still_offset or 0.0, vref=vref,
                                            counts_per_deg=pa43 / 10000 if pa43 else None, cmd=cmd, vel=vel)
-        self.advice = advise(self.mode.currentText(), test, gains, an)
+        self.advice = advise(self.mode.currentText(), test, gains, an, no_tacho=notacho)
         apply_backlash(self.advice, an.backlash, self.req_backlash.value())
+        if notacho and test in ("full", "move"):
+            self.advice.findings.append("משחק: במסובב בלי טאכו אין חיישן על המנוע, ולכן אי אפשר למדוד משחק מהקלטה רגילה. "
+                                        "מודדים אותו בבדיקת הדחיפה ביד (מנוע כבוי). ראה בעזרה: \"מסובב בלי טאכו\".")
+        elif (test == "full" and tacho is None and self.mode.currentText() == "PIV"):
+            self.advice.warnings.append("אם למסובב הזה אין טאכו בכלל, סמן בצד ימין \"מסובב בלי טאכו\" ולחץ שוב נתח והמלץ: "
+                                        "אז מדלגים על בדיקת הטאכו ועוברים ישר ללולאה.")
         self._apply_gear(t, act)
         if remember:
             self._remember(test, gains, an, vref, vel)
@@ -681,7 +708,8 @@ class MainWindow(QMainWindow):
         pa43 = self.prm.get(self.axis.currentText(), "PA[43]")
         an.push = push_backlash(t, act, tacho, counts_per_deg=pa43 / 10000 if pa43 else None)
         motor_on = cmd is not None and float(np.percentile(np.abs(cmd), 95)) > 0.02 * 32767
-        self.advice = push_advice(an.push, self.req_backlash.value(), an.warnings, motor_on)
+        self.advice = push_advice(an.push, self.req_backlash.value(), an.warnings, motor_on,
+                                  no_tacho=self.no_tacho.isChecked())
         if remember:
             self._remember("push", gains, an, None, None)
         else:
@@ -1246,7 +1274,7 @@ class MainWindow(QMainWindow):
                 self.plot.plot(t, tacho, pen=pg.mkPen("#e08a00", width=1), name="חיישן מהירות")
             if vel is None and act is not None:
                 self.plot.plot(t, act, pen=pg.mkPen("#e08a00", width=1.5), name="מיקום")
-            self.plot.setTitle("שלב 1: חיישן מהירות מול אנקודר")
+            self.plot.setTitle("שלב 1: חיישן מהירות מול אנקודר" if tacho is not None else "מהירות הציר (מהאנקודר)")
             if pe is not None:
                 self.plot2.plot(t, pe, pen=pg.mkPen("#c62f2f", width=1))
                 self.plot2.setTitle("שלב 2: שגיאת מיקום")
@@ -1274,7 +1302,8 @@ class MainWindow(QMainWindow):
 
     def show_guide(self) -> None:
         axis = self.axis.currentText()
-        text, main, _ = helpkb.standard_recording(axis, self.prm.get(axis, "PA[43]"), self.prm.get(axis, "PA[52]"))
+        text, main, _ = helpkb.standard_recording(axis, self.prm.get(axis, "PA[43]"), self.prm.get(axis, "PA[52]"),
+                                                  no_tacho=self.no_tacho.isChecked())
         dlg = QDialog(self)
         dlg.setWindowTitle(f"ההקלטה הסטנדרטית, ציר {axis}")
         dlg.resize(820, 760)

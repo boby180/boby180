@@ -901,3 +901,28 @@ def test_gear_recording_picks_slave_axis_and_measures_sync():
     gm = gear_metrics(t, xpos, ypos, np.gradient(xpos, t), "X", 1536.0)
     assert gm.ratio == pytest.approx(1.0, abs=1e-3)
     assert gm.sync_max == pytest.approx(50, abs=10)
+
+
+def test_no_tacho_skips_sensor_stage_and_warns_on_cg():
+    from tune4164.advise import NO_TACHO_CG
+    t = np.linspace(0, 6, 3000)
+    pe = 5 * np.sin(2 * np.pi * 3 * t) * np.exp(-t)
+    moving = (t > 1) & (t < 3)
+    an = Analysis(move=move_metrics(t, pe, moving, tr=50))
+    gains = {"KP[1]": 20, "KP[2]": 20, "KP[3]": 10, "KI[1]": 50, "KI[2]": 50, "KI[3]": 10,
+             "KD[1]": 10000, "KD[2]": 10000, "KD[3]": 12000, "TR": 50, "CG": 28739}
+    blocked = advise("PIV", "full", gains, an)
+    assert any("לא נבדק" in f for f in blocked.findings)
+    free = advise("PIV", "full", gains, an, no_tacho=True)
+    assert any("בלי טאכו" in f for f in free.findings)
+    assert any(w.startswith(NO_TACHO_CG) for w in free.warnings)
+    assert not any("לא נבדק" in f for f in free.findings)
+
+
+def test_push_without_tacho_detected_when_marked():
+    from tune4164.analysis import looks_like_push, push_backlash
+    t, pos, _ = _hand_push(0.04)
+    assert not looks_like_push(t, pos, None)
+    assert looks_like_push(t, pos, None, no_tacho=True)
+    pm = push_backlash(t, pos, None, counts_per_deg=1536.0)
+    assert pm.deg(pm.mean) == pytest.approx(0.04, abs=0.003)

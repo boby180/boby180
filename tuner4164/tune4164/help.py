@@ -195,6 +195,18 @@ TOPICS: list[Topic] = [
       "אדומות בקצה של כל דחיפה. הבדיקה נשמרת בהיסטוריה ומושווית רק לבדיקות דחיפה קודמות של אותו ציר, כך שרואים אם "
       "תיקון מכני עזר.</p>"
       "<p>שים לב: גם בדחיפה ביד, כוח היד מפתל קצת את התמסורת. דוחפים באותו כוח בכל פעם, כדי שאפשר יהיה להשוות.</p>"),
+    T("notacho", "מסובב בלי טאכו: איך בודקים ומה מקליטים", "תופעות",
+      "בלי טאכו ללא טאכו אין טאכו no tacho encoder only אנקודר בלבד",
+      "<p>יש מסובבים שאין להם טאכו: לולאת המהירות עובדת לפי האנקודר. בוחרים בצד ימין <b>\"מסובב בלי טאכו\"</b> "
+      "(נשמר לכל מסובב וציר), ואז:</p><ul>"
+      "<li><b>אין שלב 1</b> (אופסט והגבר טאכו). הבדיקה המלאה עוברת ישר ללולאה: רעידות, פיגור, עצירה מול TR, חיכוך.</li>"
+      "<li><b>ההקלטה:</b> Position Error, Desired Position, Position, Driver Command (בלי Analog Input), RG=50, RL=10000, "
+      "ואותה תנועה סטנדרטית: 15° הלוך-חזור, 4 תנועות. הכפתור הכחול \"ההקלטה הסטנדרטית\" נותן את המספרים לציר.</li>"
+      "<li><b>CG:</b> אם ב-CG דולק \"Use Analog Input (AI) as Velocity Feedback\" (מצב טאכו), התוכנה מתריעה: במסובב "
+      "בלי טאכו מכבים אותו.</li>"
+      "<li><b>משחק:</b> מהקלטה רגילה אי אפשר (אין חיישן על המנוע). עושים את בדיקת הדחיפה ביד: MO=0, מקליטים Position, "
+      "ודוחפים בעדינות מצד לצד. התוכנה מודדת את כל תנועת העומס בין שני הקצוות.</li>"
+      "<li><b>KD</b> בלי טאכו עובד על מהירות שמחושבת מהאנקודר, ולכן הוא רגיש יותר לרעש: אם הפקודה רועשת, מורידים KD.</li></ul>"),
     T("noise", "פקודת דרייבר רועשת, זמזום, שריקה", "תופעות",
       "רעש פקודה זמזום שריקה noise driver command",
       "<p>קפיצות מהירות בפקודת הדרייבר הן בדרך כלל KD גבוה מדי. מורידים KD בשלוש הקבוצות. "
@@ -403,7 +415,8 @@ BL_DEG, BL_DWELL, BL_RG, BL_RL = 1.0, 1.0, 20, 20000
 DEFAULT_CPD, DEFAULT_TOP = 4551.1111, 54613.0   # PA[43]/10000 and |PA[52]| of the rotators seen so far
 
 
-def standard_recording(axis: str = "X", pa43: int | None = None, pa52: int | None = None) -> tuple[str, str, str]:
+def standard_recording(axis: str = "X", pa43: int | None = None, pa52: int | None = None,
+                       no_tacho: bool = False) -> tuple[str, str, str]:
     """The standard recording for one axis, from its PA[43] (counts/degree x 10000) and PA[52] (top speed).
     Returns (html, main commands, backlash commands)."""
     cpd = pa43 / 10000 if pa43 else DEFAULT_CPD
@@ -426,15 +439,31 @@ def standard_recording(axis: str = "X", pa43: int | None = None, pa52: int | Non
            f"' start the recording, then: {a}BG   ... after 6 moves: {a}KR")
     src = ("לפי ה-PRM הטעון" if pa43 and pa52 else
            "לפי ערכי ברירת מחדל (4551 ספירות למעלה, מהירות מרבית 54613): טען PRM כדי לחשב לציר שלך")
+    if no_tacho:
+        intro = ("<p><b>מסובב בלי טאכו.</b> הקלטה אחת לכל הבדיקות: רעידות, פיגור, עצירה מול TR וחיכוך (אין שלב טאכו). "
+                 "בכל הקלטות הכיול של אותו מסובב משתמשים <b>באותם מספרים בדיוק</b>, כדי שההשוואה תהיה אמינה.</p>")
+        rv5 = "<tr><td>RV[5]</td><td>לא צריך (אין טאכו). אפשר להשאיר 0, או Motion Status</td></tr>"
+        blsec = (f"<h4>4. משחק: בדיקת הדחיפה ביד</h4><p>בלי טאכו אין חיישן על המנוע, ולכן משחק מודדים רק כך: "
+                 f"<b>{a}MO=0</b>, מקליטים רק <b>Position</b> (RG={STD_RG}, RL={STD_RL}), ודוחפים ביד מצד לצד עד "
+                 "הקצה של המשחק, 4-5 פעמים לכל צד, בעדינות כדי שהמנוע לא יסתובב. התוכנה מזהה לבד את הבדיקה "
+                 "(כשמסומן \"מסובב בלי טאכו\").</p>")
+    else:
+        intro = ("<p>הקלטה אחת לכל הבדיקות: מצב טאכו, אופסט, הגבר הטאכו, רעידות, עצירה מול TR ומשחק. בכל הקלטות הכיול "
+                 "של אותו מסובב משתמשים <b>באותם מספרים בדיוק</b>, כדי שההשוואה תהיה אמינה.</p>")
+        rv5 = "<tr><td>RV[5]</td><td><b>Analog Input</b></td></tr>"
+        blsec = (f"<h4>4. רק אם יש חשד למשחק: תנועות קטנות ואיטיות</h4>"
+                 f"<p>RP=<b>{bl_rp}</b> ({BL_DEG:g}°), SP=<b>{bl_sp}</b> ({bl_sp / cpd:.2f}°/s), AC=DC=<b>{bl_ac}</b>, "
+                 f"WT=<b>{bl_wt}</b> ({BL_DWELL:g} שנייה), RG=<b>{BL_RG}</b>, RL=<b>{BL_RL}</b> (כ-{bl_s:.0f} שניות, "
+                 f"כ-6 תנועות).</p><pre>{html.escape(blc)}</pre>"
+                 "<p>הכי מדויק: בדיקת הדחיפה ביד עם מנוע כבוי (ראה בעזרה).</p>")
     html_ = f"""
 <h3>הקלטה סטנדרטית, ציר {a} ({src})</h3>
-<p>הקלטה אחת לכל הבדיקות: מצב טאכו, אופסט, הגבר הטאכו, רעידות, עצירה מול TR ומשחק. בכל הקלטות הכיול של אותו מסובב
-משתמשים <b>באותם מספרים בדיוק</b>, כדי שההשוואה תהיה אמינה.</p>
+{intro}
 <h4>1. ערוצים (Data Recording)</h4>
 <table border="1" cellpadding="4" cellspacing="0">
 <tr><td>RV[1]</td><td><b>Position Error</b></td></tr><tr><td>RV[2]</td><td><b>Desired Position</b></td></tr>
 <tr><td>RV[3]</td><td><b>Position</b></td></tr><tr><td>RV[4]</td><td><b>Driver Command</b></td></tr>
-<tr><td>RV[5]</td><td><b>Analog Input</b></td></tr>
+{rv5}
 <tr><td>RG</td><td><b>{STD_RG}</b> (דגימה כל {STD_RG * SAMPLE_S * 1000:.1f}ms)</td></tr>
 <tr><td>RL</td><td><b>{STD_RL}</b> (כ-{rec_s:.0f} שניות)</td></tr></table>
 <h4>2. התנועה: מצב חוזר, 4 תנועות (3 היפוכי כיוון)</h4>
@@ -453,10 +482,7 @@ def standard_recording(axis: str = "X", pa43: int | None = None, pa52: int | Non
 <li>בהקלטה ראשונה של מסובב חדש, או אחרי שינוי AG גדול: חצי מהירות (SP={sp // 2}), יד על לחצן החירום.</li>
 <li>שומרים SDV, ומעלים יחד עם ה-PRM של הבקר.</li></ol>
 <pre>{html.escape(main)}</pre>
-<h4>4. רק אם יש חשד למשחק: תנועות קטנות ואיטיות</h4>
-<p>RP=<b>{bl_rp}</b> ({BL_DEG:g}°), SP=<b>{bl_sp}</b> ({bl_sp / cpd:.2f}°/s), AC=DC=<b>{bl_ac}</b>, WT=<b>{bl_wt}</b>
-({BL_DWELL:g} שנייה), RG=<b>{BL_RG}</b>, RL=<b>{BL_RL}</b> (כ-{bl_s:.0f} שניות, כ-6 תנועות).</p>
-<pre>{html.escape(blc)}</pre>
+{blsec}
 <p style='color:#5d6b7a'>אחרי הבדיקה אפשר להחזיר את SM, WT, SP ו-AC לערכים שב-PRM.</p>"""
     return html_, main, blc
 

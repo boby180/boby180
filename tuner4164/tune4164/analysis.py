@@ -676,10 +676,20 @@ def push_backlash(t: np.ndarray, pos: np.ndarray, tacho: np.ndarray | None = Non
 
 
 def looks_like_push(t: np.ndarray, pos: np.ndarray, tacho: np.ndarray | None,
-                    vref: np.ndarray | None = None) -> bool:
-    """A motor-off push recording: no commanded motion, the load moves, and most of it while the motor stands still."""
-    if pos is None or tacho is None or len(pos) < 50 or np.ptp(pos) < 5:
+                    vref: np.ndarray | None = None, cmd: np.ndarray | None = None, no_tacho: bool = False) -> bool:
+    """A motor-off push recording: no commanded motion, the load moves, and most of it while the motor stands still.
+    Without a tacho (no_tacho): no commanded motion, no driver command, and the load moves back and forth."""
+    if pos is None or len(pos) < 50 or np.ptp(pos) < 5:
         return False
+    if tacho is None:
+        if not no_tacho:
+            return False
+        if vref is not None and np.max(np.abs(vref)) > 1:
+            return False
+        if cmd is not None and np.percentile(np.abs(cmd), 95) > 0.02 * DAC_FULL_SCALE:
+            return False
+        p = np.asarray(pos, float)
+        return bool(np.sum(np.abs(np.diff(p))) > 2.5 * np.ptp(p))   # back and forth, not one move
     if vref is not None and np.max(np.abs(vref)) > 0.01 * (np.max(np.abs(np.gradient(pos, t))) + 1):
         return False                       # the controller commanded a move: the motor was on
     mask = _motor_turning(t, np.asarray(tacho, float))

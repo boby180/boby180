@@ -149,13 +149,20 @@ def _fmt_z(z: float | None) -> str:
     return "מעל 0.9 (בלי חריגה)" if z is None else f"{z:.2f}"
 
 
-def advise(mode: str, test: str, gains: dict[str, int | None], an: Analysis) -> Advice:
+NO_TACHO_CG = "ב-CG מסומן מצב טאכו"
+
+
+def advise(mode: str, test: str, gains: dict[str, int | None], an: Analysis, no_tacho: bool = False) -> Advice:
     adv = Advice(warnings=list(an.warnings))
     g = lambda k: gains.get(k)  # noqa: E731
     add = lambda p, sets, f, why: adv.changes.append(gain_change(gains, p, sets, f, why))  # noqa: E731
 
     if test == "full":
-        return _full(mode, gains, an, adv)
+        return _full(mode, gains, an, adv, no_tacho)
+    if test == "tacho" and no_tacho:
+        adv.status = "stop"
+        adv.findings.append("המסובב מסומן \"בלי טאכו\", ולכן אין מה לבדוק בהשוואת טאכו. בוחרים \"בדיקה מלאה\".")
+        return adv
 
     cmd = an.command if test != "tacho" else None   # a sensor check advises the sensor only
     if cmd and cmd.ok:
@@ -486,15 +493,32 @@ def _sensor_checks(tm, gains: dict, adv: Advice) -> bool:
     return bad
 
 
-def _full(mode: str, gains: dict, an: Analysis, adv: Advice) -> Advice:
+def no_tacho_cg(gains: dict, adv: Advice) -> None:
+    """A rotator without a tacho must not have the velocity loop on the analog input (CG bit 6)."""
+    cg = gains.get("CG")
+    if cg is None or not cg >> CG_TACHO_BIT & 1:
+        return
+    new = cg & ~(1 << CG_TACHO_BIT)
+    adv.warnings.insert(0, f"{NO_TACHO_CG} (CG={cg}, ביט {CG_TACHO_BIT}: \"Use Analog Input (AI) as Velocity Feedback\"), "
+                           "אבל המסובב מסומן \"בלי טאכו\". בודקים ב-SC-Shell, Configuration: אם הסימון דולק ואין טאכו, "
+                           "לולאת המהירות עובדת לפי כניסה אנלוגית ריקה. מכבים אותו (עם מנוע כבוי, MO=0), "
+                           f"כלומר CG={new}. אם ב-Configuration הוא לא מסומן, הקריאה שלי של CG שגויה: תגיד לי ואתקן.")
+
+
+def _full(mode: str, gains: dict, an: Analysis, adv: Advice, no_tacho: bool = False) -> Advice:
     """Speed sensor first (the velocity loop runs on it), then the position loop."""
     g = lambda k: gains.get(k)  # noqa: E731
-    if tacho_mode_off(mode, gains, adv):
+    if no_tacho:
+        no_tacho_cg(gains, adv)
+    elif tacho_mode_off(mode, gains, adv):
         return adv
     sensor_bad = False
-    adv.findings.append("שלב 1: חיישן המהירות (טאכו) מול האנקודר")
+    if not no_tacho:
+        adv.findings.append("שלב 1: חיישן המהירות (טאכו) מול האנקודר")
     tm = an.tacho
-    if tm and tm.ok:
+    if no_tacho:
+        adv.findings.append("מסובב בלי טאכו: אין שלב 1. לולאת המהירות עובדת לפי האנקודר, ועוברים ישר ללולאה.")
+    elif tm and tm.ok:
         sensor_bad = _sensor_checks(tm, gains, adv)
     elif mode == "PIV":
         sensor_bad = True
@@ -585,7 +609,7 @@ BACKLASH_ALERT = "משחק גדול מהמותר"
 
 
 def push_advice(pm, limit_deg: float = BACKLASH_LIMIT_DEG, warnings: list | None = None,
-                motor_on: bool = False) -> Advice:
+                motor_on: bool = False, no_tacho: bool = False) -> Advice:
     """The hand-push test (motor off): the gap the load crosses while the motor stands still, per push."""
     adv = Advice(warnings=list(warnings or []))
     if motor_on:
@@ -610,7 +634,10 @@ def push_advice(pm, limit_deg: float = BACKLASH_LIMIT_DEG, warnings: list | None
     if pm.has_tacho and pm.motor_moved_pct > 1:
         adv.findings.append(f"המנוע הסתובב בחלק מהדחיפות ({pm.motor_moved_pct:.0f}% מתנועת העומס): את התנועה בזמן שהמנוע "
                             "הסתובב לא ספרתי, כי היא לא משחק. אם זה הרבה, דוחפים בעדינות רק עד שמרגישים את הקצה.")
-    if not pm.has_tacho:
+    if not pm.has_tacho and no_tacho:
+        adv.findings.append("מסובב בלי טאכו: אי אפשר לראות אם המנוע נגרר, ולכן נמדדת כל תנועת העומס בין שני הקצוות. "
+                            "דוחפים בעדינות, רק עד שמרגישים את הקצה של המשחק, כדי שהמנוע לא יסתובב.")
+    elif not pm.has_tacho:
         adv.warnings.append("אין בהקלטה את חיישן המהירות (Analog Input), ולכן אי אפשר לדעת אם המנוע נגרר בדחיפה. "
                             "המדידה היא כל תנועת העומס, וזה עלול להיות יותר מהמשחק. מוסיפים Analog Input להקלטה.")
     if n < 3:
