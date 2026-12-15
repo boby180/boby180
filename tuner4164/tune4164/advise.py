@@ -264,6 +264,40 @@ SETTLE_OK = 0.3      # s: inside TR this fast after the stop is fine
 NOISY_CMD = 0.5      # driver-command jitter that counts as very noisy
 
 
+STUCK_SLOW = 1.0   # s: the axis stays stuck after the stop longer than this -> the integrator is too slow
+
+
+def stuck_at_stop(mv) -> bool:
+    """After the stop the axis is stuck off zero (friction) and the integrator frees it slowly or not at all,
+    without jumping over to the other side: KI is too low, never too high."""
+    return bool(mv and getattr(mv, "stick", False) and not mv.stick_jump_over
+                and (mv.stuck_time is None or mv.stuck_time > STUCK_SLOW))
+
+
+def keep_ki_up(adv: Advice, mv, gains: dict) -> list[str]:
+    """Last word on KI after the history rules (step back, loop guard): while the axis gets stuck off zero after
+    the stop, KI[2]/KI[3] are never lowered; a raise is put back if those rules took it away."""
+    if not stuck_at_stop(mv):
+        return []
+    notes = []
+    def lowers_ki(c):
+        return any(k in ("KI[2]", "KI[3]") and o is not None and n is not None and n < o for k, o, n in c.items())
+    dropped = [c for c in adv.changes if lowers_ki(c)]
+    if dropped:
+        adv.changes = [c for c in adv.changes if c not in dropped]
+        notes.append("לא מורידים KI: אחרי העצירה הציר נתקע ולא מגיע לאפס, וזה סימן ש-KI נמוך מדי. ההמלצה להוריד KI "
+                     "(מההשוואה להקלטה קודמת) בוטלה.")
+    raises = any(k in ("KI[2]", "KI[3]") and o is not None and n is not None and n > o
+                 for c in adv.changes for k, o, n in c.items())
+    if not raises and all(gains.get(k) for k in ("KI[2]", "KI[3]")):
+        adv.changes.insert(len(adv.changes) if adv.changes else 0, gain_change(gains, "KI", STOP, 1.3,
+                                          "אחרי העצירה הציר נתקע ולא מגיע לאפס: האינטגרל בונה את הכוח לאט מדי מול "
+                                          "החיכוך. מעלים KI[2] ו-KI[3]. אם הציר יתחיל לקפוץ לצד השני של המטרה, חוזרים "
+                                          "חצי דרך. משנים רק את [2] ו-[3]."))
+        adv.status = "change"
+    return notes
+
+
 def _move_advice(mv, adv: Advice, add, cmd=None) -> None:
     fol = [abs(x) for x in (mv.following_pos, mv.following_neg) if x is not None]
     if fol:
@@ -314,7 +348,8 @@ def _move_advice(mv, adv: Advice, add, cmd=None) -> None:
         + (f", תנודה {mv.residual_freq:.1f}Hz" if mv.residual_freq else ""))
     stop_note = " משנים רק את [2] ו-[3] (אחרי סוף התנועה ובעמידה). [1] בזמן תנועה נשאר כמו שהוא."
     tr = mv.in_target
-    if tr:
+    stuck_long = stuck_at_stop(mv)
+    if tr and not stuck_long:
         stop_ok = None
         if mv.end_error_peak <= tr:
             stop_ok = f"אחרי העצירה השגיאה (שיא {mv.end_error_peak:.0f}) נשארת בתוך {wname}"
@@ -333,7 +368,10 @@ def _move_advice(mv, adv: Advice, add, cmd=None) -> None:
                                 f"(מותר {mv.settle_limit * 1000:.0f}ms).")
         else:
             adv.findings.append(f"✘ אחרי העצירה הציר לא נשאר בתוך {wname} עד סוף העמידה.")
-    if mv.stick and not (tr and abs(mv.stuck_error) <= tr):
+    if mv.stick and (stuck_long or not (tr and abs(mv.stuck_error) <= tr)):
+        if stuck_long and tr and abs(mv.stuck_error) <= tr:
+            adv.findings.append(f"השגיאה בעצירה בתוך {wname}, אבל הציר לא מגיע לאפס: הוא נתקע ב-\u200e{mv.stuck_error:.0f}\u200e "
+                                "ספירות והאינטגרל בונה כוח לאט. מעלים KI (לא מורידים).")
         free = (f"עד שהציר השתחרר אחרי {mv.stuck_time:.1f} שניות" if mv.stuck_time is not None
                 else "והציר לא השתחרר עד סוף העמידה")
         adv.findings.append(f"חיכוך (stick-slip): אחרי העצירה הציר נתקע בשגיאה של \u200e{mv.stuck_error:.0f}\u200e ספירות. "

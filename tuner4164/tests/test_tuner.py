@@ -637,13 +637,25 @@ def test_pid_axis_needs_no_tacho_mode():
     assert tacho_mode_off("PID", {"CG": 8}, Advice()) is False
 
 
-def test_error_inside_tr_after_the_stop_needs_no_change():
+def test_stuck_off_zero_inside_tr_raises_ki():
+    """The axis stops inside TR but stays stuck off zero for ~1.5 s while the integrator builds force: the user's
+    rule is to raise KI (never lower it), even though the error is inside the window."""
     from tune4164.advise import Advice, _move_advice, gain_change
     t, pe, moving, pos, cmd = _friction_move()                 # stuck 37 counts from the target
     mv = move_metrics(t, pe, moving, pos=pos, cmd=cmd, tr=100)
     adv = Advice()
-    _move_advice(mv, adv, lambda p, sets, f, why: adv.changes.append(gain_change({}, p, sets, f, why)))
-    assert adv.changes == [] and adv.meets_spec and any("TR=±100" in f and "עומד בדרישות" in f for f in adv.findings)
+    _move_advice(mv, adv, lambda p, sets, f, why: adv.changes.append(gain_change(FULL_GAINS, p, sets, f, why)))
+    assert not adv.meets_spec
+    assert [(k, o < n) for k, o, n in adv.changes[0].items()] == [("KI[2]", True), ("KI[3]", True)]
+
+
+def test_history_rules_never_lower_ki_while_stuck():
+    from tune4164.advise import Advice, gain_change, keep_ki_up
+    t, pe, moving, pos, cmd = _friction_move()
+    mv = move_metrics(t, pe, moving, pos=pos, cmd=cmd, tr=100)
+    adv = Advice(changes=[gain_change(FULL_GAINS, "KI", (2, 3), 0.8, "step back")], status="change")
+    notes = keep_ki_up(adv, mv, FULL_GAINS)
+    assert notes and all(n > o for c in adv.changes for k, o, n in c.items() if k.startswith("KI"))
 
 
 def test_error_outside_tr_is_still_fixed():
@@ -703,7 +715,7 @@ def test_user_window_and_settle_time_are_used():
     mv = move_metrics(t, pe, moving, pos=pos, cmd=cmd, tr=40, settle_limit=0.3, window_from_tr=False)
     adv = Advice()
     _move_advice(mv, adv, lambda p, sets, f, why: adv.changes.append(gain_change({}, p, sets, f, why)))
-    assert adv.meets_spec and any("החלון המותר ±40" in f for f in adv.findings)
+    assert any("החלון המותר ±40" in f for f in adv.findings)
 
 
 def test_one_step_offset_is_ignored_and_ag_comes_first():
@@ -927,3 +939,22 @@ def test_push_without_tacho_detected_when_marked():
     assert looks_like_push(t, pos, None, no_tacho=True)
     pm = push_backlash(t, pos, None, counts_per_deg=1536.0)
     assert pm.deg(pm.mean) == pytest.approx(0.04, abs=0.003)
+
+
+def test_rotator_file_holds_every_run_and_imports_back(tmp_path):
+    from tune4164.history import History, UNIT_FORMAT, load_any, run_document
+    h = History(tmp_path / "a" / "history.json")
+    for axis, key in (("X", "x1|1|1"), ("X", "x2|1|2"), ("Y", "y1|1|3")):
+        e = {"unit": "SN 77", "axis": axis, "rec_key": key, "recording": key[:2] + ".sdv", "gains": {"KI[2]": 50},
+             "metrics": {}, "test": "full"}
+        h.save_run(e, run_document(e, "a.prm", "XKP[1]=20\n", e["recording"], b"rec-" + key.encode(), 1.0))
+        h.put(e)
+    p = h.write_unit_file("SN 77", tmp_path / "units")
+    doc = load_any(p)
+    assert doc["format"] == UNIT_FORMAT and len(doc["runs"]) == 3 and doc["axes"] == ["X", "Y"]
+    assert doc["runs"][0]["prm"]["text"] == "XKP[1]=20\n" and doc["runs"][0]["recording"]["gz_b64"]
+    other = History(tmp_path / "b" / "history.json")
+    assert other.import_document(doc, "SN 77") == (3, 0)
+    assert other.import_document(doc, "SN 77") == (0, 3)
+    assert [e["rec_key"] for e in other.for_axis("SN 77", "X")] == ["x1|1|1", "x2|1|2"]
+    assert other.run_path(other.for_axis("SN 77", "Y")[0]).exists()

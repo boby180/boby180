@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import re
 import shutil
 import sys
@@ -12,8 +13,8 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QSettings, QStandardPaths, Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QSettings, QStandardPaths, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QPalette
 from PySide6.QtWidgets import (
     QLineEdit, QListWidget, QListWidgetItem,
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
@@ -21,11 +22,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .advise import BACKLASH_LIMIT_DEG, SET_NAMES, TESTS, Advice, advise, apply_backlash, push_advice
+from .advise import (BACKLASH_LIMIT_DEG, SET_NAMES, TESTS, Advice, advise, apply_backlash, keep_ki_up,
+                     push_advice)
 from .loopguard import best_run, guard
 from . import help as helpkb
-from .history import (History, advice_fields, compare, extract_run, fingerprint, load_run, make_entry, other_unit,
-                      run_document, step_back)
+from .history import (History, _safe, advice_fields, compare, extract_run, fingerprint, load_any, load_run,
+                      make_entry, other_unit, run_document, step_back)
 from .analysis import (Analysis, backlash_metrics, command_metrics, gear_metrics, looks_like_push, move_metrics, moving_from_velocity,
                        push_backlash, step_metrics, tacho_metrics)
 from .prm import AXES, TUNING_KEYS, PrmFile, load_prm, parse_prm, prm_text
@@ -106,6 +108,8 @@ class MainWindow(QMainWindow):
         if history_path is None:
             history_path = default_history_path()
         self.history = History(history_path)
+        docs = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or str(Path.home())
+        self.units_dir = Path(docs) / "Tuner4164" / "מסובבים"   # one JSON file per rotator, kept up to date
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -348,7 +352,7 @@ class MainWindow(QMainWindow):
         for text, slot in (("שחזר ריצה", self.restore_selected),
                            ("שמור את ה-PRM שלה...", self.save_selected_prm),
                            ("השווה PRM לנוכחי", self.compare_selected_prm),
-                           ("ייצא JSON...", self.export_selected)):
+                           ("ייצא ריצה (JSON)...", self.export_selected)):
             b = QPushButton(text)
             b.clicked.connect(slot)
             b.setEnabled(False)
@@ -359,9 +363,16 @@ class MainWindow(QMainWindow):
         self.pair_btn.setEnabled(False)
         self.pair_btn.clicked.connect(self.compare_selected_pair)
         run_row.addWidget(self.pair_btn)
-        imp = QPushButton("ייבא JSON...")
+        imp = QPushButton("ייבא JSON (ריצה או מסובב)...")
         imp.clicked.connect(self.import_run)
         run_row.addWidget(imp)
+        unit_exp = QPushButton("ייצא את כל המסובב (JSON)...")
+        unit_exp.setToolTip("קובץ אחד עם כל הריצות של המסובב, בכל הצירים: ה-PRM וההקלטה של כל ריצה, והניתוח")
+        unit_exp.clicked.connect(self.export_unit)
+        unit_dir = QPushButton("פתח את תיקיית קובצי המסובבים")
+        unit_dir.clicked.connect(self.open_units_dir)
+        hrow.addWidget(unit_exp)
+        hrow.addWidget(unit_dir)
         run_row.addStretch(1)
         hl.addLayout(run_row)
         hrow.addWidget(new_cal)
@@ -645,6 +656,8 @@ class MainWindow(QMainWindow):
             self.advice.warnings.append("אם למסובב הזה אין טאכו בכלל, סמן בצד ימין \"מסובב בלי טאכו\" ולחץ שוב נתח והמלץ: "
                                         "אז מדלגים על בדיקת הטאכו ועוברים ישר ללולאה.")
         self._apply_gear(t, act)
+        for note in keep_ki_up(self.advice, an.move, gains):
+            self.advice.warnings.insert(0, note)
         if remember:
             self._remember(test, gains, an, vref, vel)
         else:
@@ -870,19 +883,25 @@ class MainWindow(QMainWindow):
         if seq and not self.advice.meets_spec and not push:
             for note in reversed(guard(self.advice, entry, seq)):
                 self.advice.warnings.insert(0, note)
+        if not push:     # the history rules must not take KI down while the axis gets stuck off zero
+            for note in keep_ki_up(self.advice, an.move, gains):
+                self.advice.warnings.insert(0, note)
         entry.update(advice_fields(self.advice))
         self._archive(entry)
         self.history.put(entry)
+        self._save_unit_file(unit)
         self._current_entry = entry
         self._fill_history()
 
     def _fill_history(self) -> None:
         axis, unit = self.axis.currentText(), self.unit.currentText()
         rows = self.history.for_axis(unit, axis)
+        unit_file = self.units_dir / f"{_safe(unit)}.json"
         self.hist_label.setText(f"<b>{html.escape(unit)}, ציר {axis}</b>: {len(rows)} הקלטות בזיכרון. כל ניתוח נשמר כאן אוטומטית, וההקלטה הבאה "
                                 f"של אותו מסובב ואותו ציר מושווית לקודמת. לכל מסובב ולכל ציר יש רצף נפרד, ואף אחד לא דורס אחר. "
                                 f"כשעוברים לבקר או מסובב אחר, בוחרים אותו (או \"מסובב חדש...\") בצד ימין.<br>"
-                                f"<span style='color:#5d6b7a'>קובץ הזיכרון: {html.escape(str(self.history.path))}</span>")
+                                f"<span style='color:#5d6b7a'>קובץ הזיכרון: {html.escape(str(self.history.path))}<br>"
+                                f"קובץ המסובב (מתעדכן אחרי כל ניתוח, עם כל ה-PRM וההקלטות): {html.escape(str(unit_file))}</span>")
         self.hist_table.setRowCount(len(rows))
         prev = None
         self._hist_rows = rows
@@ -1145,10 +1164,43 @@ class MainWindow(QMainWindow):
         self._last_prm_diff = diff
         dlg.exec()
 
+    def _save_unit_file(self, unit: str | None = None) -> Path | None:
+        """The rotator's JSON file in Documents\\Tuner4164\\מסובבים, rewritten after every analysis."""
+        return self.history.write_unit_file(unit or self.unit.currentText(), self.units_dir)
+
+    def export_unit(self) -> None:
+        unit = self.unit.currentText()
+        p = self._save_unit_file(unit)
+        default = str(Path(self._dir()) / (p.name if p else f"{unit}.json"))
+        name, _ = QFileDialog.getSaveFileName(self, f"ייצוא המסובב \"{unit}\"", default, "קובץ מסובב (*.json)")
+        if not name:
+            return
+        try:
+            if p and Path(name).resolve() != p.resolve():
+                shutil.copyfile(p, name)
+            elif not p:
+                Path(name).write_text(json.dumps(self.history.unit_document(unit), ensure_ascii=False), encoding="utf-8")
+        except OSError as ex:
+            QMessageBox.warning(self, "שגיאה", f"לא הצלחתי לשמור: {ex}")
+            return
+        n = len([e for e in self.history.entries if e.get("unit") == unit])
+        self.statusBar().showMessage(f"נשמר: {name} ({n} ריצות)", 8000)
+
+    def open_units_dir(self) -> None:
+        self._save_unit_file()
+        self.units_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.units_dir)))
+
     def export_selected(self) -> None:
         e = self._selected_entry()
         p = self.history.run_path(e) if e else None
+        if not e:
+            QMessageBox.information(self, "ייצוא ריצה", "בחר קודם שורה בטבלה. כדי לייצא את כל הריצות של המסובב: "
+                                                       "\"ייצא את כל המסובב (JSON)\".")
+            return
         if not p or not p.exists():
+            QMessageBox.information(self, "ייצוא ריצה", "לשורה הזו אין קובץ ריצה שמור (ההקלטה או ה-PRM לא היו זמינים "
+                                                       "בזמן הניתוח). \"ייצא את כל המסובב\" כולל גם אותה, עם הניתוח בלבד.")
             return
         default = str(Path(self._dir()) / f"{e.get('unit', '')}_{e.get('axis', '')}_{Path(e.get('recording', 'run')).stem}.json")
         name, _ = QFileDialog.getSaveFileName(self, "ייצוא קובץ ריצה", default, "קובץ ריצה (*.json)")
@@ -1157,13 +1209,27 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"נשמר: {name}", 6000)
 
     def import_run(self) -> None:
-        name, _ = QFileDialog.getOpenFileName(self, "ייבוא קובץ ריצה", self._dir(), "קובץ ריצה (*.json)")
+        name, _ = QFileDialog.getOpenFileName(self, "ייבוא קובץ ריצה או מסובב", self._dir(), "קובץ כיול (*.json)")
         if not name:
             return
         try:
-            self._open_doc(load_run(name))
+            doc = load_any(name)
         except (OSError, ValueError) as ex:
-            QMessageBox.warning(self, "שגיאה", f"לא הצלחתי לקרוא את קובץ הריצה: {ex}")
+            QMessageBox.warning(self, "שגיאה", f"לא הצלחתי לקרוא את הקובץ: {ex}")
+            return
+        if doc.get("format") == "tuner4164-unit":
+            unit = doc.get("unit") or Path(name).stem
+            added, skipped = self.history.import_document(doc, unit)
+            self.history.add_unit(unit)
+            if self.unit.findText(unit) < 0:
+                self.unit.addItem(unit)
+            self.unit.setCurrentText(unit)
+            self._save_unit_file(unit)
+            self._fill_history()
+            QMessageBox.information(self, "ייבוא מסובב", f"המסובב \"{unit}\": נוספו {added} ריצות"
+                                    + (f", {skipped} כבר היו בזיכרון" if skipped else "") + ".")
+            return
+        self._open_doc(doc)
 
     def new_unit(self) -> bool:
         name, ok = QInputDialog.getText(self, "מסובב חדש", "שם המסובב או הבקר (למשל מספר סידורי):")
@@ -1171,6 +1237,7 @@ class MainWindow(QMainWindow):
         if not ok or not name:
             return False
         self.history.add_unit(name)
+        self._save_unit_file(name)
         if self.unit.findText(name) < 0:
             self.unit.addItem(name)
         self.unit.blockSignals(True)           # keep the analysis on screen; only the history follows

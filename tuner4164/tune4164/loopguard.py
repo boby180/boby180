@@ -15,7 +15,7 @@ Rules, for each parameter a change touches (C = now, N = proposed):
 from __future__ import annotations
 
 from .advise import Advice, Change
-from .history import compare
+from .history import STOP_METRICS, compare
 
 GAIN_PREFIXES = ("KP[", "KI[", "KD[")
 
@@ -91,8 +91,10 @@ def guard(advice: Advice, cur: dict, seq: list) -> list[str]:
             kept.append(ch)          # AG and other non-gain changes are not guarded
             continue
         evidence = [r for r in seq if _others_equal(r, cur, keys)]
+        # a change of the stop sets ([2]/[3]) is judged only by what happens after the stop
+        only = STOP_METRICS if all(k.endswith(("[2]", "[3]")) for k in keys) else None
         # rule 1: is there a better earlier run, and are we moving away from it?
-        better = [r for r in evidence if compare(r, cur).verdict == "worse"]   # cur worse than r
+        better = [r for r in evidence if compare(r, cur, only).verdict == "worse"]   # cur worse than r
         best = max(better, key=lambda r: _wins(r, evidence + [cur])) if better else None
         targets, why, drop = {}, [], False
         for k, c, n in items:
@@ -111,7 +113,7 @@ def guard(advice: Advice, cur: dict, seq: list) -> list[str]:
                 t = r["gains"].get(k)
                 if t is None or (t - c) * (n - c) <= 0 or abs(t - c) > abs(n - c) * 1.03 + 1 or _small(t - c, c):
                     continue
-                v = compare(r, cur).verdict
+                v = compare(r, cur, only).verdict
                 at_n = abs(t - n) <= max(1, 0.03 * abs(n))
                 if v == "better" or (at_n and v in ("same", "mixed")):
                     tried.append((abs(t - c), t, r, v))

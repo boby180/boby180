@@ -122,8 +122,13 @@ class Comparison:
                 "same": "בלי שינוי משמעותי"}[self.verdict]
 
 
-def compare(prev: dict, cur: dict) -> Comparison:
+# what happens after the profile ends: the only fair judge of a change to the [2]/[3] (after motion / standstill) sets
+STOP_METRICS = ("settle", "stuck_time", "stuck_error", "end_peak", "final_error", "oscillations")
+
+
+def compare(prev: dict, cur: dict, only: tuple | None = None) -> Comparison:
     c = Comparison(prev)
+    c.cur = cur
     pg, cg = prev.get("gains", {}), cur.get("gains", {})
     for k in cg:
         if k in pg and pg[k] != cg[k]:
@@ -146,6 +151,8 @@ def compare(prev: dict, cur: dict) -> Comparison:
     cm = {k: _from_json(v) for k, v in cur.get("metrics", {}).items()}
     up = down = 0
     for key, label, unit, rel, ab, w in METRICS:
+        if only is not None and key not in only:
+            continue
         if key not in pm or key not in cm or pm[key] is None or cm[key] is None:
             continue
         b, a = pm[key], cm[key]
@@ -178,6 +185,9 @@ def step_back(comp: Comparison, gains: dict) -> Change | None:
     # only loop gains are ever stepped back: the speed sensor (AS / AG / AF) is calibrated against the
     # encoder, not judged by how the motion looks
     adv = [a for a in comp.prev.get("advice") or [] if a.get("param", "")[:3] in ("KP[", "KI[", "KD[")]
+    if adv and all(a["param"].endswith(("[2]", "[3]")) for a in adv) and getattr(comp, "cur", None) is not None:
+        # a change of the stop sets is judged only by what happens after the stop, not by the motion
+        comp = compare(comp.prev, comp.cur, only=STOP_METRICS)
     if not (comp.verdict == "worse" and comp.applied and adv):
         return None
     first = adv[0]
@@ -234,10 +244,21 @@ def run_document(entry: dict, prm_name: str, prm_text: str | None, rec_name: str
     }
 
 
+UNIT_FORMAT = "tuner4164-unit"
+
+
 def load_run(path: str | Path) -> dict:
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
     if doc.get("format") != RUN_FORMAT:
         raise ValueError("זה לא קובץ ריצה של כיול 4164")
+    return doc
+
+
+def load_any(path: str | Path) -> dict:
+    """A run file or a whole-rotator file."""
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    if doc.get("format") not in (RUN_FORMAT, UNIT_FORMAT):
+        raise ValueError("זה לא קובץ של כיול 4164 (לא ריצה ולא מסובב)")
     return doc
 
 
@@ -345,6 +366,58 @@ class History:
     def run_path(self, entry: dict) -> Path | None:
         rel = entry.get("archive")
         return self.archive_dir / rel if rel else None
+
+    def unit_document(self, unit: str) -> dict:
+        """Everything about one rotator in one file: every run of every axis, each with its whole PRM and its
+        original recording, in the order they were analysed."""
+        runs = []
+        for e in [x for x in self.entries if x.get("unit") == unit]:
+            p = self.run_path(e)
+            doc = None
+            if p and p.exists():
+                try:
+                    doc = json.loads(p.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    doc = None
+            if doc is None:      # analysed before run files existed: the analysis alone
+                doc = {"format": RUN_FORMAT, "version": 1, "entry": {k: v for k, v in e.items() if k != "archive"},
+                       "prm": {"name": e.get("prm", ""), "text": None}, "recording": {"name": e.get("recording", "")}}
+            runs.append(doc)
+        return {"format": UNIT_FORMAT, "version": 1, "unit": unit, "saved": time.strftime("%Y-%m-%d %H:%M"),
+                "axes": sorted({r["entry"].get("axis", "") for r in runs}), "runs": runs}
+
+    def write_unit_file(self, unit: str, folder: str | Path) -> Path | None:
+        path = Path(folder) / f"{_safe(unit)}.json"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.unit_document(unit), ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+            return path
+        except OSError:
+            return None
+
+    def import_document(self, doc: dict, unit: str | None = None) -> tuple[int, int]:
+        """Add the runs of a run file or a rotator file to the history (under 'unit' if given, else their own).
+        Runs already in the history are skipped. Returns (added, skipped)."""
+        runs = doc.get("runs", []) if doc.get("format") == UNIT_FORMAT else [doc]
+        added = skipped = 0
+        for run in runs:
+            e = dict(run.get("entry") or {})
+            if not e.get("axis") or not e.get("rec_key"):
+                skipped += 1
+                continue
+            e["unit"] = unit or e.get("unit") or doc.get("unit") or DEFAULT_UNIT
+            if self.get(e["unit"], e["axis"], e["rec_key"]) is not None:
+                skipped += 1
+                continue
+            run = dict(run, entry={k: v for k, v in e.items() if k != "archive"})
+            self.save_run(e, run)
+            self.entries.append(e)
+            added += 1
+        if added:
+            self.save()
+        return added, skipped
 
     def clear(self, unit: str, axis: str) -> None:
         for e in self.for_axis(unit, axis):
