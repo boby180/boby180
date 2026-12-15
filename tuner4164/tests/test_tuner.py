@@ -952,6 +952,7 @@ def test_rotator_file_holds_every_run_and_imports_back(tmp_path):
     p = h.write_unit_file("SN 77", tmp_path / "units")
     doc = load_any(p)
     assert doc["format"] == UNIT_FORMAT and len(doc["runs"]) == 3 and doc["axes"] == ["X", "Y"]
+    assert doc["comparisons"] == []
     assert doc["runs"][0]["prm"]["text"] == "XKP[1]=20\n" and doc["runs"][0]["recording"]["gz_b64"]
     other = History(tmp_path / "b" / "history.json")
     assert other.import_document(doc, "SN 77") == (3, 0)

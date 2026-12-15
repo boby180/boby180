@@ -247,6 +247,21 @@ def run_document(entry: dict, prm_name: str, prm_text: str | None, rec_name: str
 UNIT_FORMAT = "tuner4164-unit"
 
 
+def comparison_summary(c: "Comparison", earlier: dict | None = None, later: dict | None = None) -> dict:
+    """A comparison, JSON-safe, to keep in the history and the rotator file."""
+    out = {"time": time.strftime("%Y-%m-%d %H:%M"), "verdict": c.verdict, "verdict_text": c.verdict_text,
+           "score": c.score,
+           "rows": [{"metric": lbl, "unit": u, "before": _json_num(b), "after": _json_num(a),
+                     "result": {1: "better", -1: "worse", 0: "same"}[s]} for lbl, u, b, a, s in c.rows],
+           "changed": [{"param": k, "before": b, "after": a} for k, b, a in c.changed],
+           "applied": c.applied, "notes": list(c.notes)}
+    for name, e in (("earlier", earlier or c.prev), ("later", later or getattr(c, "cur", None))):
+        if e:
+            out[name] = {"recording": e.get("recording"), "time": e.get("time"), "axis": e.get("axis"),
+                         "rec_key": e.get("rec_key")}
+    return out
+
+
 def load_run(path: str | Path) -> dict:
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
     if doc.get("format") != RUN_FORMAT:
@@ -288,10 +303,12 @@ class History:
         self.path = Path(path)
         self.entries: list[dict] = []
         self.extra_units: list[str] = []
+        self.comparisons: list[dict] = []      # comparisons the user made between two runs (with the unit)
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.entries = data.get("entries", [])
             self.extra_units = data.get("units", [])
+            self.comparisons = data.get("comparisons", [])
         except (OSError, ValueError, AttributeError):
             self.entries = []
         for e in self.entries:          # files from 0.4.x had no units
@@ -300,7 +317,8 @@ class History:
     def save(self) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"units": self.extra_units, "entries": self.entries},
+            self.path.write_text(json.dumps({"units": self.extra_units, "entries": self.entries,
+                                             "comparisons": self.comparisons},
                                             ensure_ascii=False, indent=1), encoding="utf-8")
         except OSError:
             pass
@@ -384,7 +402,14 @@ class History:
                        "prm": {"name": e.get("prm", ""), "text": None}, "recording": {"name": e.get("recording", "")}}
             runs.append(doc)
         return {"format": UNIT_FORMAT, "version": 1, "unit": unit, "saved": time.strftime("%Y-%m-%d %H:%M"),
-                "axes": sorted({r["entry"].get("axis", "") for r in runs}), "runs": runs}
+                "axes": sorted({r["entry"].get("axis", "") for r in runs}), "runs": runs,
+                # each run carries its comparison with the run before it ("comparison" in its entry); these are
+                # the comparisons the user made between any two runs
+                "comparisons": [c for c in self.comparisons if c.get("unit") == unit]}
+
+    def add_comparison(self, unit: str, summary: dict) -> None:
+        self.comparisons.append(dict(summary, unit=unit))
+        self.save()
 
     def write_unit_file(self, unit: str, folder: str | Path) -> Path | None:
         path = Path(folder) / f"{_safe(unit)}.json"
@@ -415,8 +440,13 @@ class History:
             self.save_run(e, run)
             self.entries.append(e)
             added += 1
-        if added:
-            self.save()
+        if doc.get("format") == UNIT_FORMAT:
+            have = {json.dumps(c, sort_keys=True, ensure_ascii=False) for c in self.comparisons}
+            for c in doc.get("comparisons", []):
+                c = dict(c, unit=unit or c.get("unit") or doc.get("unit") or DEFAULT_UNIT)
+                if json.dumps(c, sort_keys=True, ensure_ascii=False) not in have:
+                    self.comparisons.append(c)
+        self.save()
         return added, skipped
 
     def clear(self, unit: str, axis: str) -> None:

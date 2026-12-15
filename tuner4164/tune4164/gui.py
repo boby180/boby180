@@ -27,7 +27,7 @@ from .advise import (BACKLASH_LIMIT_DEG, SET_NAMES, TESTS, Advice, advise, apply
 from .loopguard import best_run, guard
 from . import help as helpkb
 from .history import (History, _safe, advice_fields, compare, extract_run, fingerprint, load_any, load_run,
-                      make_entry, other_unit, run_document, step_back)
+                      make_entry, other_unit, run_document, step_back, comparison_summary)
 from .analysis import (Analysis, backlash_metrics, command_metrics, gear_metrics, looks_like_push, move_metrics, moving_from_velocity,
                        push_backlash, step_metrics, tacho_metrics)
 from .prm import AXES, TUNING_KEYS, PrmFile, load_prm, parse_prm, prm_text
@@ -662,6 +662,7 @@ class MainWindow(QMainWindow):
             self._remember(test, gains, an, vref, vel)
         else:
             self.comparison = None
+            self._save_unit_file()
             self.advice.warnings.insert(0, "הניתוח רוענן עם ה-PRM שנטען עכשיו, אבל לא נשמר בזיכרון: ההקלטה הזו כבר "
                                            "שמורה עם ה-PRM שהיה בזמן שלה.")
         self._plot(t, ref, act, pe, cmd, test, vel, tacho)
@@ -873,6 +874,7 @@ class MainWindow(QMainWindow):
                                                 if not undone & {k for k, _, _ in c.items()}]
                 self.advice.status = "change"
             entry["verdict"] = self.comparison.verdict
+            entry["comparison"] = comparison_summary(self.comparison, prev, entry)
         # loop guard: look at the whole sequence of this rotator and axis, not only the previous run
         seq = self.history.for_axis(unit, axis)
         keys = [e.get("rec_key") for e in seq]
@@ -901,7 +903,8 @@ class MainWindow(QMainWindow):
                                 f"של אותו מסובב ואותו ציר מושווית לקודמת. לכל מסובב ולכל ציר יש רצף נפרד, ואף אחד לא דורס אחר. "
                                 f"כשעוברים לבקר או מסובב אחר, בוחרים אותו (או \"מסובב חדש...\") בצד ימין.<br>"
                                 f"<span style='color:#5d6b7a'>קובץ הזיכרון: {html.escape(str(self.history.path))}<br>"
-                                f"קובץ המסובב (מתעדכן אחרי כל ניתוח, עם כל ה-PRM וההקלטות): {html.escape(str(unit_file))}</span>")
+                                f"קובץ המסובב (מתעדכן אוטומטית אחרי כל ניתוח והשוואה, עם כל ה-PRM, ההקלטות וההשוואות): "
+                                f"{html.escape(str(unit_file))}</span>")
         self.hist_table.setRowCount(len(rows))
         prev = None
         self._hist_rows = rows
@@ -1028,6 +1031,9 @@ class MainWindow(QMainWindow):
     def compare_runs(self, a: dict, b: dict) -> None:
         """a = the earlier run, b = the later one."""
         comp = compare(a, b)
+        unit = b.get("unit") or self.unit.currentText()
+        self.history.add_comparison(unit, comparison_summary(comp, a, b))
+        self._save_unit_file(unit)          # the rotator file keeps every comparison
         dlg = QDialog(self)
         dlg.setWindowTitle("השוואת ריצות")
         dlg.resize(1150, 860)
@@ -1257,6 +1263,7 @@ class MainWindow(QMainWindow):
                                 f"גם קובצי הריצות השמורים שלו יימחקו. מסובבים וצירים אחרים לא יימחקו.") != QMessageBox.Yes:
             return
         self.history.clear(unit, axis)
+        self._save_unit_file(unit)
         self.comparison = None
         self._fill_history()
 
