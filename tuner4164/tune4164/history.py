@@ -396,27 +396,30 @@ class History:
         return {"format": RUN_FORMAT, "version": 1, "entry": {k: v for k, v in e.items() if k != "archive"},
                 "prm": {"name": e.get("prm", ""), "text": None}, "recording": {"name": e.get("recording", "")}}
 
-    def rotator_document(self, unit: str, prm_name: str | None = None) -> dict:
+    def rotator_document(self, unit: str, prm_name: str | None = None, axis: str | None = None) -> dict:
         """Everything about one rotator in one file, axis by axis: every run (its whole PRM, its original recording,
         the analysis and its comparison with the run before it), in the order they were analysed. With prm_name
         only the runs analysed with that PRM file (the rotator's file)."""
-        rows = [e for e in self.entries if e.get("unit") == unit and (not prm_name or e.get("prm") == prm_name)]
+        rows = [e for e in self.entries if e.get("unit") == unit and (not prm_name or e.get("prm") == prm_name)
+                and (not axis or e.get("axis") == axis)]
         axes: dict = {}
         for e in rows:
             axes.setdefault(e.get("axis", "?"), []).append(self._run_doc(e))
         keys = {e.get("rec_key") for e in rows}
-        return {"format": UNIT_FORMAT, "version": 2, "rotator": Path(prm_name).stem if prm_name else unit,
+        base = Path(prm_name).stem if prm_name else unit
+        return {"format": UNIT_FORMAT, "version": 2, "rotator": f"{base}_{axis}" if axis else base,
                 "prm": prm_name, "unit": unit, "saved": time.strftime("%Y-%m-%d %H:%M"),
                 "axes": {a: axes[a] for a in sorted(axes)},
                 "comparisons": [c for c in self.comparisons if c.get("unit") == unit
                                 and (c.get("later", {}).get("rec_key") in keys or c.get("earlier", {}).get("rec_key") in keys)]}
 
-    def write_rotator_file(self, path: str | Path, unit: str, prm_name: str | None = None) -> Path:
+    def write_rotator_file(self, path: str | Path, unit: str, prm_name: str | None = None,
+                           axis: str | None = None) -> Path:
         """Raises OSError when it cannot write (the caller tells the user)."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(self.rotator_document(unit, prm_name), ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps(self.rotator_document(unit, prm_name, axis), ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, path)
         return path
 

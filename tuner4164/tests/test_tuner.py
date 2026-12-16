@@ -957,6 +957,8 @@ def test_rotator_file_holds_every_run_and_imports_back(tmp_path):
     run = doc["axes"]["X"][0]
     assert run["prm"]["text"] == "XKP[1]=20\n" and run["recording"]["gz_b64"] and doc["comparisons"] == []
     assert h.rotator_document("SN 77", "other.prm")["axes"] == {}
+    only_y = h.rotator_document("SN 77", "a.prm", "Y")
+    assert only_y["rotator"] == "a_Y" and list(only_y["axes"]) == ["Y"]
     other = History(tmp_path / "b" / "history.json")
     assert other.import_document(doc, "SN 77") == (3, 0)
     assert other.import_document(doc, "SN 77") == (0, 3)

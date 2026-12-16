@@ -207,12 +207,12 @@ class MainWindow(QMainWindow):
         if last in self.history.units():
             self.unit.setCurrentText(last)
         self.unit.currentTextChanged.connect(self._unit_changed)
-        new_unit = QPushButton("מסובב חדש...")
+        new_unit = QPushButton("בקר / פרויקט חדש...")
         new_unit.clicked.connect(self.new_unit)
         urow = QHBoxLayout()
         urow.addWidget(self.unit, 1)
         urow.addWidget(new_unit)
-        form.addRow("מסובב / בקר:", urow)
+        form.addRow("בקר / פרויקט:", urow)
         form.addRow("ציר:", self.axis)
         form.addRow("מבנה בקרה:", self.mode)
         form.addRow("סוג הבדיקה:", self.test)
@@ -342,7 +342,7 @@ class MainWindow(QMainWindow):
         self.hist_table.setSelectionMode(QTableWidget.ExtendedSelection)
         self.hist_table.itemSelectionChanged.connect(self._hist_selected)
         self._hist_rows: list[dict] = []
-        new_cal = QPushButton("מחק את הזיכרון של הציר הזה במסובב הזה")
+        new_cal = QPushButton("מחק את הזיכרון של המסובב הזה (הציר הזה בבקר הזה)")
         new_cal.clicked.connect(self.new_calibration)
         hl.addWidget(self.hist_label)
         hl.addWidget(self.hist_table, 1)
@@ -365,7 +365,7 @@ class MainWindow(QMainWindow):
         imp = QPushButton("ייבא JSON (ריצה או מסובב)...")
         imp.clicked.connect(self.import_run)
         run_row.addWidget(imp)
-        unit_dir = QPushButton("פתח את התיקייה של קובץ המסובב")
+        unit_dir = QPushButton("פתח את התיקייה של קובצי המסובבים")
         unit_dir.clicked.connect(self.open_units_dir)
         hrow.addWidget(unit_dir)
         run_row.addStretch(1)
@@ -890,7 +890,7 @@ class MainWindow(QMainWindow):
         entry.update(advice_fields(self.advice))
         self._archive(entry)
         self.history.put(entry)
-        self._save_unit_file(unit)
+        self._save_unit_file(unit, axis=axis)
         self._current_entry = entry
         self._fill_history()
 
@@ -898,13 +898,12 @@ class MainWindow(QMainWindow):
         axis, unit = self.axis.currentText(), self.unit.currentText()
         rows = self.history.for_axis(unit, axis)
         unit_file = self._rotator_file()
-        self.hist_label.setText(f"<b>{html.escape(unit)}, ציר {axis}</b>: {len(rows)} הקלטות בזיכרון. כל ניתוח נשמר כאן אוטומטית, וההקלטה הבאה "
-                                f"של אותו מסובב ואותו ציר מושווית לקודמת. לכל מסובב ולכל ציר יש רצף נפרד, ואף אחד לא דורס אחר. "
-                                f"כשעוברים לבקר או מסובב אחר, בוחרים אותו (או \"מסובב חדש...\") בצד ימין.<br>"
-                                f"<span style='color:#5d6b7a'>קובץ הזיכרון: {html.escape(str(self.history.path))}<br>"
-                                f"קובץ המסובב, על שם קובץ ה-PRM ובאותה תיקייה (נשמר אוטומטית אחרי כל ניתוח והשוואה, ציר אחרי ציר, "
-                                f"עם ה-PRM, ההקלטות וההשוואות): "
-                                f"{html.escape(str(unit_file))}</span>")
+        self.hist_label.setText(f"<b>{html.escape(unit)}, מסובב {axis}</b>: {len(rows)} הקלטות בזיכרון. כל ניתוח נשמר כאן "
+                                f"אוטומטית, וההקלטה הבאה של אותו מסובב מושווית לקודמת. לכל מסובב (ציר) יש רצף נפרד, ואף "
+                                f"אחד לא דורס אחר. כשעוברים לבקר או פרויקט אחר, בוחרים אותו (או \"בקר / פרויקט חדש...\") "
+                                f"בצד ימין.<br><span style='color:#5d6b7a'>קובץ הזיכרון: {html.escape(str(self.history.path))}<br>"
+                                f"קובץ המסובב (ציר {axis}), ליד קובץ ה-PRM ועל שמו, נשמר אוטומטית אחרי כל ניתוח והשוואה, עם ה-PRM, "
+                                f"ההקלטות וההשוואות: {html.escape(str(unit_file))}</span>")
         self.hist_table.setRowCount(len(rows))
         prev = None
         self._hist_rows = rows
@@ -939,12 +938,12 @@ class MainWindow(QMainWindow):
 
     def _ask_other_unit(self, unit: str, diff: list[str]) -> str:
         box = QMessageBox(self)
-        box.setWindowTitle("בקר או מסובב אחר?")
+        box.setWindowTitle("בקר אחר?")
         box.setText(f"ה-PRM שטעון נראה של בקר או מסובב אחר מההקלטה הקודמת של \"{unit}\".\n"
                     f"ערכים שונים: {', '.join(diff)}.\n\nכדי לא לערבב את ההיסטוריה של \"{unit}\":")
-        new = box.addButton("מסובב חדש...", QMessageBox.AcceptRole)
+        new = box.addButton("בקר / פרויקט חדש...", QMessageBox.AcceptRole)
         skip = box.addButton("לא לשמור בזיכרון", QMessageBox.RejectRole)
-        keep = box.addButton(f"זה אותו מסובב, לשמור ל-\"{unit}\"", QMessageBox.DestructiveRole)
+        keep = box.addButton(f"זה אותו בקר, לשמור ל-\"{unit}\"", QMessageBox.DestructiveRole)
         box.setDefaultButton(new)
         box.exec()
         return {new: "new", skip: "skip", keep: "keep"}.get(box.clickedButton(), "skip")
@@ -1033,7 +1032,7 @@ class MainWindow(QMainWindow):
         comp = compare(a, b)
         unit = b.get("unit") or self.unit.currentText()
         self.history.add_comparison(unit, comparison_summary(comp, a, b))
-        self._save_unit_file(unit, b.get("prm") or None)    # the rotator file keeps every comparison
+        self._save_unit_file(unit, b.get("prm") or None, b.get("axis"))   # the rotator file keeps every comparison
         dlg = QDialog(self)
         dlg.setWindowTitle("השוואת ריצות")
         dlg.resize(1150, 860)
@@ -1170,34 +1169,39 @@ class MainWindow(QMainWindow):
         self._last_prm_diff = diff
         dlg.exec()
 
-    def _rotator_file(self, prm_name: str | None = None) -> Path:
-        """The rotator's JSON file: named after the rotator's PRM file and kept next to it
-        (AL_4164_SN_951.prm -> AL_4164_SN_951.json). Without a PRM: Documents\\Tuner4164\\מסובבים\\<rotator>.json."""
+    def _rotator_file(self, prm_name: str | None = None, axis: str | None = None) -> Path:
+        """The rotator's JSON file. A controller (one PRM) drives four rotators, one per axis, so each axis has its
+        own file next to the PRM: sab.prm -> sab_X.json, sab_Y.json, sab_Z.json, sab_W.json.
+        Without a PRM: Documents\\Tuner4164\\מסובבים\\<controller>_<axis>.json."""
+        axis = axis or self.axis.currentText()
         prm_name = prm_name or (self.prm.path.name if self.prm.path else None)
         if prm_name:
             folder = self.prm.path.parent if self.prm.path else self.units_dir
-            return folder / f"{Path(prm_name).stem}.json"
-        return self.units_dir / f"{_safe(self.unit.currentText())}.json"
+            return folder / f"{Path(prm_name).stem}_{axis}.json"
+        return self.units_dir / f"{_safe(self.unit.currentText())}_{axis}.json"
 
-    def _save_unit_file(self, unit: str | None = None, prm_name: str | None = None) -> Path | None:
-        """Write the rotator's JSON file (automatic, after every analysis and comparison). Never silent: the
-        status bar says where it was saved, and a failure is shown with its reason."""
+    def _save_unit_file(self, unit: str | None = None, prm_name: str | None = None,
+                        axis: str | None = None) -> Path | None:
+        """Write the rotator's (axis') JSON file, automatically after every analysis and comparison. Never silent:
+        the status bar says where it was saved, and a failure is shown with its reason."""
         unit = unit or self.unit.currentText()
+        axis = axis or self.axis.currentText()
         prm_name = prm_name or (self.prm.path.name if self.prm.path else None)
-        if not any(e.get("unit") == unit and (not prm_name or e.get("prm") == prm_name) for e in self.history.entries):
+        if not any(e.get("unit") == unit and e.get("axis") == axis and (not prm_name or e.get("prm") == prm_name)
+                   for e in self.history.entries):
             return None
-        path = self._rotator_file(prm_name)
+        path = self._rotator_file(prm_name, axis)
         try:
-            self.history.write_rotator_file(path, unit, prm_name)
+            self.history.write_rotator_file(path, unit, prm_name, axis)
         except OSError as ex:
             try:                                    # the PRM folder may be read-only: keep a copy in Documents
                 path = self.units_dir / path.name
-                self.history.write_rotator_file(path, unit, prm_name)
+                self.history.write_rotator_file(path, unit, prm_name, axis)
             except OSError as ex2:
-                QMessageBox.warning(self, "קובץ המסובב לא נשמר", f"לא הצלחתי לשמור את קובץ ה-JSON של המסובב:\n{ex}\n{ex2}")
+                QMessageBox.warning(self, "קובץ המסובב לא נשמר", f"לא הצלחתי לשמור את קובץ ה-JSON של מסובב {axis}:\n{ex}\n{ex2}")
                 return None
         self._last_rotator_file = path
-        self.statusBar().showMessage(f"קובץ המסובב נשמר אוטומטית: {path}", 10000)
+        self.statusBar().showMessage(f"קובץ המסובב (ציר {axis}) נשמר אוטומטית: {path}", 10000)
         return path
 
     def open_units_dir(self) -> None:
@@ -1229,7 +1233,7 @@ class MainWindow(QMainWindow):
         self._open_doc(doc)
 
     def new_unit(self) -> bool:
-        name, ok = QInputDialog.getText(self, "מסובב חדש", "שם המסובב או הבקר (למשל מספר סידורי):")
+        name, ok = QInputDialog.getText(self, "בקר / פרויקט חדש", "שם הבקר או הפרויקט (למשל מספר סידורי). כל ציר שלו הוא מסובב:")
         name = name.strip()
         if not ok or not name:
             return False
