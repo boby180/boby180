@@ -1,0 +1,26 @@
+{
+  "_comment": "Holdings from the IBKR app on 2026-12-16. Update shares when you buy or sell. Cash = account value minus positions.",
+  "cash": 529,
+  "positions": {
+    "HST": 51.8632,
+    "DE": 1.9989,
+    "MRNA": 8.5725,
+    "OKTA": 5.795,
+    "APA": 39.9058,
+    "TRGP": 6.3096,
+    "NUE": 7.3573,
+    "MPC": 4.1889,
+    "FTNT": 10.2347,
+    "VLO": 4.2983,
+    "CRWD": 5.2653,
+    "EXPD": 6.5958,
+    "STT": 9.9644,
+    "BEN": 41.0153,
+    "HPE": 25.8728,
+    "TGT": 10.8736,
+    "TXN": 4.3185,
+    "CPAY": 3.2195,
+    "ILMN": 6.2982,
+    "CRL": 5.7849
+  }
+}
