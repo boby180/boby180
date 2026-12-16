@@ -397,19 +397,25 @@ class History:
                 "prm": {"name": e.get("prm", ""), "text": None}, "recording": {"name": e.get("recording", "")}}
 
     def rotator_document(self, unit: str, prm_name: str | None = None, axis: str | None = None) -> dict:
-        """Everything about one rotator in one file, axis by axis: every run (its whole PRM, its original recording,
-        the analysis and its comparison with the run before it), in the order they were analysed. With prm_name
-        only the runs analysed with that PRM file (the rotator's file)."""
+        """The whole project (one controller, one PRM) in one file, its four rotators (axes X, Y, Z, W) apart: per axis
+        a summary and every run (its whole PRM, its original recording, the analysis and its comparison with the run
+        before it on the same axis), in the order they were analysed. With prm_name only the runs analysed with that
+        PRM file; with axis only that axis."""
         rows = [e for e in self.entries if e.get("unit") == unit and (not prm_name or e.get("prm") == prm_name)
                 and (not axis or e.get("axis") == axis)]
         axes: dict = {}
-        for e in rows:
-            axes.setdefault(e.get("axis", "?"), []).append(self._run_doc(e))
+        for a in ([axis] if axis else ["X", "Y", "Z", "W"]):
+            mine = [e for e in rows if e.get("axis") == a]
+            last = mine[-1] if mine else {}
+            axes[a] = {
+                "summary": {"runs": len(mine), "last_recording": last.get("recording"), "last_time": last.get("time"),
+                            "last_verdict": last.get("verdict"), "gains_now": last.get("gains", {}),
+                            "advice_now": last.get("advice_all", [])[:1]},
+                "runs": [self._run_doc(e) for e in mine]}
         keys = {e.get("rec_key") for e in rows}
         base = Path(prm_name).stem if prm_name else unit
-        return {"format": UNIT_FORMAT, "version": 2, "rotator": f"{base}_{axis}" if axis else base,
-                "prm": prm_name, "unit": unit, "saved": time.strftime("%Y-%m-%d %H:%M"),
-                "axes": {a: axes[a] for a in sorted(axes)},
+        return {"format": UNIT_FORMAT, "version": 3, "project": base, "prm": prm_name, "unit": unit,
+                "saved": time.strftime("%Y-%m-%d %H:%M"), "axes": axes,
                 "comparisons": [c for c in self.comparisons if c.get("unit") == unit
                                 and (c.get("later", {}).get("rec_key") in keys or c.get("earlier", {}).get("rec_key") in keys)]}
 
@@ -432,7 +438,10 @@ class History:
         Runs already in the history are skipped. Returns (added, skipped)."""
         if doc.get("format") == UNIT_FORMAT:
             axes = doc.get("axes")
-            runs = ([r for a in sorted(axes) for r in axes[a]] if isinstance(axes, dict) else doc.get("runs", []))
+            if isinstance(axes, dict):     # version 2: axis -> runs; version 3: axis -> {"summary", "runs"}
+                runs = [r for a in sorted(axes) for r in (axes[a]["runs"] if isinstance(axes[a], dict) else axes[a])]
+            else:
+                runs = doc.get("runs", [])
         else:
             runs = [doc]
         added = skipped = 0
