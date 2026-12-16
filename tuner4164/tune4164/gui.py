@@ -351,8 +351,7 @@ class MainWindow(QMainWindow):
         self.run_btns = []
         for text, slot in (("שחזר ריצה", self.restore_selected),
                            ("שמור את ה-PRM שלה...", self.save_selected_prm),
-                           ("השווה PRM לנוכחי", self.compare_selected_prm),
-                           ("ייצא ריצה (JSON)...", self.export_selected)):
+                           ("השווה PRM לנוכחי", self.compare_selected_prm)):
             b = QPushButton(text)
             b.clicked.connect(slot)
             b.setEnabled(False)
@@ -366,12 +365,8 @@ class MainWindow(QMainWindow):
         imp = QPushButton("ייבא JSON (ריצה או מסובב)...")
         imp.clicked.connect(self.import_run)
         run_row.addWidget(imp)
-        unit_exp = QPushButton("ייצא את כל המסובב (JSON)...")
-        unit_exp.setToolTip("קובץ אחד עם כל הריצות של המסובב, בכל הצירים: ה-PRM וההקלטה של כל ריצה, והניתוח")
-        unit_exp.clicked.connect(self.export_unit)
-        unit_dir = QPushButton("פתח את תיקיית קובצי המסובבים")
+        unit_dir = QPushButton("פתח את התיקייה של קובץ המסובב")
         unit_dir.clicked.connect(self.open_units_dir)
-        hrow.addWidget(unit_exp)
         hrow.addWidget(unit_dir)
         run_row.addStretch(1)
         hl.addLayout(run_row)
@@ -467,6 +462,10 @@ class MainWindow(QMainWindow):
             self.result.setHtml(f"<p style='color:#c62f2f'><b>לא הצלחתי לקרוא את ההקלטה:</b> {html.escape(str(e))}</p>")
             return
         self.prefs.setValue("last_dir", str(Path(name).parent))
+        rec_axis = self.rec.main_axis
+        if rec_axis in AXES and rec_axis != self.axis.currentText():
+            self.axis.setCurrentText(rec_axis)        # a Y recording is analysed and saved as Y, not as the axis left selected
+            self.statusBar().showMessage(f"ההקלטה היא של ציר {rec_axis}: הציר נבחר לפיה.", 8000)
         for role, combo in self.cols.items():
             combo.blockSignals(True)
             combo.clear()
@@ -898,12 +897,13 @@ class MainWindow(QMainWindow):
     def _fill_history(self) -> None:
         axis, unit = self.axis.currentText(), self.unit.currentText()
         rows = self.history.for_axis(unit, axis)
-        unit_file = self.units_dir / f"{_safe(unit)}.json"
+        unit_file = self._rotator_file()
         self.hist_label.setText(f"<b>{html.escape(unit)}, ציר {axis}</b>: {len(rows)} הקלטות בזיכרון. כל ניתוח נשמר כאן אוטומטית, וההקלטה הבאה "
                                 f"של אותו מסובב ואותו ציר מושווית לקודמת. לכל מסובב ולכל ציר יש רצף נפרד, ואף אחד לא דורס אחר. "
                                 f"כשעוברים לבקר או מסובב אחר, בוחרים אותו (או \"מסובב חדש...\") בצד ימין.<br>"
                                 f"<span style='color:#5d6b7a'>קובץ הזיכרון: {html.escape(str(self.history.path))}<br>"
-                                f"קובץ המסובב (מתעדכן אוטומטית אחרי כל ניתוח והשוואה, עם כל ה-PRM, ההקלטות וההשוואות): "
+                                f"קובץ המסובב, על שם קובץ ה-PRM ובאותה תיקייה (נשמר אוטומטית אחרי כל ניתוח והשוואה, ציר אחרי ציר, "
+                                f"עם ה-PRM, ההקלטות וההשוואות): "
                                 f"{html.escape(str(unit_file))}</span>")
         self.hist_table.setRowCount(len(rows))
         prev = None
@@ -1033,7 +1033,7 @@ class MainWindow(QMainWindow):
         comp = compare(a, b)
         unit = b.get("unit") or self.unit.currentText()
         self.history.add_comparison(unit, comparison_summary(comp, a, b))
-        self._save_unit_file(unit)          # the rotator file keeps every comparison
+        self._save_unit_file(unit, b.get("prm") or None)    # the rotator file keeps every comparison
         dlg = QDialog(self)
         dlg.setWindowTitle("השוואת ריצות")
         dlg.resize(1150, 860)
@@ -1170,49 +1170,40 @@ class MainWindow(QMainWindow):
         self._last_prm_diff = diff
         dlg.exec()
 
-    def _save_unit_file(self, unit: str | None = None) -> Path | None:
-        """The rotator's JSON file in Documents\\Tuner4164\\מסובבים, rewritten after every analysis."""
-        return self.history.write_unit_file(unit or self.unit.currentText(), self.units_dir)
+    def _rotator_file(self, prm_name: str | None = None) -> Path:
+        """The rotator's JSON file: named after the rotator's PRM file and kept next to it
+        (AL_4164_SN_951.prm -> AL_4164_SN_951.json). Without a PRM: Documents\\Tuner4164\\מסובבים\\<rotator>.json."""
+        prm_name = prm_name or (self.prm.path.name if self.prm.path else None)
+        if prm_name:
+            folder = self.prm.path.parent if self.prm.path else self.units_dir
+            return folder / f"{Path(prm_name).stem}.json"
+        return self.units_dir / f"{_safe(self.unit.currentText())}.json"
 
-    def export_unit(self) -> None:
-        unit = self.unit.currentText()
-        p = self._save_unit_file(unit)
-        default = str(Path(self._dir()) / (p.name if p else f"{unit}.json"))
-        name, _ = QFileDialog.getSaveFileName(self, f"ייצוא המסובב \"{unit}\"", default, "קובץ מסובב (*.json)")
-        if not name:
-            return
+    def _save_unit_file(self, unit: str | None = None, prm_name: str | None = None) -> Path | None:
+        """Write the rotator's JSON file (automatic, after every analysis and comparison). Never silent: the
+        status bar says where it was saved, and a failure is shown with its reason."""
+        unit = unit or self.unit.currentText()
+        prm_name = prm_name or (self.prm.path.name if self.prm.path else None)
+        if not any(e.get("unit") == unit and (not prm_name or e.get("prm") == prm_name) for e in self.history.entries):
+            return None
+        path = self._rotator_file(prm_name)
         try:
-            if p and Path(name).resolve() != p.resolve():
-                shutil.copyfile(p, name)
-            elif not p:
-                Path(name).write_text(json.dumps(self.history.unit_document(unit), ensure_ascii=False), encoding="utf-8")
+            self.history.write_rotator_file(path, unit, prm_name)
         except OSError as ex:
-            QMessageBox.warning(self, "שגיאה", f"לא הצלחתי לשמור: {ex}")
-            return
-        n = len([e for e in self.history.entries if e.get("unit") == unit])
-        self.statusBar().showMessage(f"נשמר: {name} ({n} ריצות)", 8000)
+            try:                                    # the PRM folder may be read-only: keep a copy in Documents
+                path = self.units_dir / path.name
+                self.history.write_rotator_file(path, unit, prm_name)
+            except OSError as ex2:
+                QMessageBox.warning(self, "קובץ המסובב לא נשמר", f"לא הצלחתי לשמור את קובץ ה-JSON של המסובב:\n{ex}\n{ex2}")
+                return None
+        self._last_rotator_file = path
+        self.statusBar().showMessage(f"קובץ המסובב נשמר אוטומטית: {path}", 10000)
+        return path
 
     def open_units_dir(self) -> None:
-        self._save_unit_file()
-        self.units_dir.mkdir(parents=True, exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.units_dir)))
-
-    def export_selected(self) -> None:
-        e = self._selected_entry()
-        p = self.history.run_path(e) if e else None
-        if not e:
-            QMessageBox.information(self, "ייצוא ריצה", "בחר קודם שורה בטבלה. כדי לייצא את כל הריצות של המסובב: "
-                                                       "\"ייצא את כל המסובב (JSON)\".")
-            return
-        if not p or not p.exists():
-            QMessageBox.information(self, "ייצוא ריצה", "לשורה הזו אין קובץ ריצה שמור (ההקלטה או ה-PRM לא היו זמינים "
-                                                       "בזמן הניתוח). \"ייצא את כל המסובב\" כולל גם אותה, עם הניתוח בלבד.")
-            return
-        default = str(Path(self._dir()) / f"{e.get('unit', '')}_{e.get('axis', '')}_{Path(e.get('recording', 'run')).stem}.json")
-        name, _ = QFileDialog.getSaveFileName(self, "ייצוא קובץ ריצה", default, "קובץ ריצה (*.json)")
-        if name:
-            shutil.copyfile(p, name)
-            self.statusBar().showMessage(f"נשמר: {name}", 6000)
+        path = self._save_unit_file() or self._rotator_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
     def import_run(self) -> None:
         name, _ = QFileDialog.getOpenFileName(self, "ייבוא קובץ ריצה או מסובב", self._dir(), "קובץ כיול (*.json)")

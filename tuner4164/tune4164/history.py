@@ -385,47 +385,53 @@ class History:
         rel = entry.get("archive")
         return self.archive_dir / rel if rel else None
 
-    def unit_document(self, unit: str) -> dict:
-        """Everything about one rotator in one file: every run of every axis, each with its whole PRM and its
-        original recording, in the order they were analysed."""
-        runs = []
-        for e in [x for x in self.entries if x.get("unit") == unit]:
-            p = self.run_path(e)
-            doc = None
-            if p and p.exists():
-                try:
-                    doc = json.loads(p.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    doc = None
-            if doc is None:      # analysed before run files existed: the analysis alone
-                doc = {"format": RUN_FORMAT, "version": 1, "entry": {k: v for k, v in e.items() if k != "archive"},
-                       "prm": {"name": e.get("prm", ""), "text": None}, "recording": {"name": e.get("recording", "")}}
-            runs.append(doc)
-        return {"format": UNIT_FORMAT, "version": 1, "unit": unit, "saved": time.strftime("%Y-%m-%d %H:%M"),
-                "axes": sorted({r["entry"].get("axis", "") for r in runs}), "runs": runs,
-                # each run carries its comparison with the run before it ("comparison" in its entry); these are
-                # the comparisons the user made between any two runs
-                "comparisons": [c for c in self.comparisons if c.get("unit") == unit]}
+    def _run_doc(self, e: dict) -> dict:
+        p = self.run_path(e)
+        if p and p.exists():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        # analysed before run files existed: the analysis alone
+        return {"format": RUN_FORMAT, "version": 1, "entry": {k: v for k, v in e.items() if k != "archive"},
+                "prm": {"name": e.get("prm", ""), "text": None}, "recording": {"name": e.get("recording", "")}}
+
+    def rotator_document(self, unit: str, prm_name: str | None = None) -> dict:
+        """Everything about one rotator in one file, axis by axis: every run (its whole PRM, its original recording,
+        the analysis and its comparison with the run before it), in the order they were analysed. With prm_name
+        only the runs analysed with that PRM file (the rotator's file)."""
+        rows = [e for e in self.entries if e.get("unit") == unit and (not prm_name or e.get("prm") == prm_name)]
+        axes: dict = {}
+        for e in rows:
+            axes.setdefault(e.get("axis", "?"), []).append(self._run_doc(e))
+        keys = {e.get("rec_key") for e in rows}
+        return {"format": UNIT_FORMAT, "version": 2, "rotator": Path(prm_name).stem if prm_name else unit,
+                "prm": prm_name, "unit": unit, "saved": time.strftime("%Y-%m-%d %H:%M"),
+                "axes": {a: axes[a] for a in sorted(axes)},
+                "comparisons": [c for c in self.comparisons if c.get("unit") == unit
+                                and (c.get("later", {}).get("rec_key") in keys or c.get("earlier", {}).get("rec_key") in keys)]}
+
+    def write_rotator_file(self, path: str | Path, unit: str, prm_name: str | None = None) -> Path:
+        """Raises OSError when it cannot write (the caller tells the user)."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(self.rotator_document(unit, prm_name), ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+        return path
 
     def add_comparison(self, unit: str, summary: dict) -> None:
         self.comparisons.append(dict(summary, unit=unit))
         self.save()
 
-    def write_unit_file(self, unit: str, folder: str | Path) -> Path | None:
-        path = Path(folder) / f"{_safe(unit)}.json"
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.unit_document(unit), ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, path)
-            return path
-        except OSError:
-            return None
-
     def import_document(self, doc: dict, unit: str | None = None) -> tuple[int, int]:
         """Add the runs of a run file or a rotator file to the history (under 'unit' if given, else their own).
         Runs already in the history are skipped. Returns (added, skipped)."""
-        runs = doc.get("runs", []) if doc.get("format") == UNIT_FORMAT else [doc]
+        if doc.get("format") == UNIT_FORMAT:
+            axes = doc.get("axes")
+            runs = ([r for a in sorted(axes) for r in axes[a]] if isinstance(axes, dict) else doc.get("runs", []))
+        else:
+            runs = [doc]
         added = skipped = 0
         for run in runs:
             e = dict(run.get("entry") or {})

@@ -946,14 +946,17 @@ def test_rotator_file_holds_every_run_and_imports_back(tmp_path):
     h = History(tmp_path / "a" / "history.json")
     for axis, key in (("X", "x1|1|1"), ("X", "x2|1|2"), ("Y", "y1|1|3")):
         e = {"unit": "SN 77", "axis": axis, "rec_key": key, "recording": key[:2] + ".sdv", "gains": {"KI[2]": 50},
+             "prm": "a.prm",
              "metrics": {}, "test": "full"}
         h.save_run(e, run_document(e, "a.prm", "XKP[1]=20\n", e["recording"], b"rec-" + key.encode(), 1.0))
         h.put(e)
-    p = h.write_unit_file("SN 77", tmp_path / "units")
+    p = h.write_rotator_file(tmp_path / "prm" / "SN_77.json", "SN 77", "a.prm")
     doc = load_any(p)
-    assert doc["format"] == UNIT_FORMAT and len(doc["runs"]) == 3 and doc["axes"] == ["X", "Y"]
-    assert doc["comparisons"] == []
-    assert doc["runs"][0]["prm"]["text"] == "XKP[1]=20\n" and doc["runs"][0]["recording"]["gz_b64"]
+    assert doc["format"] == UNIT_FORMAT and doc["rotator"] == "a" and sorted(doc["axes"]) == ["X", "Y"]
+    assert [r["entry"]["rec_key"] for r in doc["axes"]["X"]] == ["x1|1|1", "x2|1|2"] and len(doc["axes"]["Y"]) == 1
+    run = doc["axes"]["X"][0]
+    assert run["prm"]["text"] == "XKP[1]=20\n" and run["recording"]["gz_b64"] and doc["comparisons"] == []
+    assert h.rotator_document("SN 77", "other.prm")["axes"] == {}
     other = History(tmp_path / "b" / "history.json")
     assert other.import_document(doc, "SN 77") == (3, 0)
     assert other.import_document(doc, "SN 77") == (0, 3)
