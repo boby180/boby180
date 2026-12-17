@@ -37,7 +37,7 @@ month_end = set(d for d, nxt in zip(days[:-1], days[1:]) if nxt.month != d.month
 fridays = set(d for d, nxt in zip(days[:-1], days[1:]) if nxt.weekday() < d.weekday() or (nxt - d).days > 2)
 
 
-def run(exit_rule="none", n_days=1, buffer=0.0, weekly=False, market="off", replace=False):
+def run(exit_rule="none", n_days=1, buffer=0.0, weekly=False, market="off", replace=False, park=None):
     """exit_rule: none | streak (n_days below SMA200) | buffer (close < SMA*(1-buffer)).
     market: off | nobuy (no new buys while SPY<SMA200) | cash (sell all while SPY<SMA200)."""
     hold = {}  # sym -> dollar value
@@ -49,6 +49,8 @@ def run(exit_rule="none", n_days=1, buffer=0.0, weekly=False, market="off", repl
         # 1. mark to market
         for s in hold:
             hold[s] *= 1 + rets.at[d, s]
+        if park is not None:
+            cash *= 1 + bond_rets.at[d, park]
         # 2. execute yesterday's orders at today's close
         if pending:
             total = cash + sum(hold.values())
@@ -86,7 +88,9 @@ def run(exit_rule="none", n_days=1, buffer=0.0, weekly=False, market="off", repl
         pending_rebalance = False
         orders = []
         spy_down = spy.at[d] < spy_sma.at[d]
-        if market == "cash" and spy_down:
+        if market == "cash_m" and d in month_end and spy_down:
+            orders = [("sell", s) for s in hold]
+        elif market == "cash" and spy_down:
             if hold:
                 orders = [("sell", s) for s in hold]
         elif d in month_end:
@@ -149,6 +153,46 @@ if os.environ.get("DD"):
         yr = eq.resample("YE").last().pct_change().fillna(eq.resample("YE").last().iloc[0]-1)
         print(name, "maxDD at", dd.idxmin().date(), "peak", eq[:dd.idxmin()].idxmax().date(), {k.year: round(v*100) for k, v in yr.items()})
     sp = spy[days]/spy[days].iloc[0]; print("SPY", {k.year: round(v*100) for k, v in sp.resample("YE").last().pct_change().fillna(sp.resample("YE").last().iloc[0]-1).items()})
+    sys.exit()
+if os.environ.get("BONDS"):
+    braw = json.load(open(f"{data_dir}/bonds.json"))
+    bpx = pd.DataFrame({s: pd.Series({int(k): v for k, v in d.items()}) for s, d in braw.items()})
+    bpx.index = pd.to_datetime(bpx.index, unit="s").normalize()
+    bpx = bpx[~bpx.index.duplicated()].sort_index().reindex(px.index).ffill()
+    bond_rets = bpx.pct_change().fillna(0.0)
+    tests = [
+        ("No SPY filter, cash idle", dict()),
+        ("No SPY filter, cash in BIL", dict(park="BIL")),
+        ("Sell all at month-end if SPY<SMA200 -> cash 0%", dict(market="cash_m")),
+        ("Sell all at month-end if SPY<SMA200 -> BIL", dict(market="cash_m", park="BIL")),
+        ("Sell all at month-end if SPY<SMA200 -> SHV", dict(market="cash_m", park="SHV")),
+        ("Sell all at month-end if SPY<SMA200 -> USFR", dict(market="cash_m", park="USFR")),
+        ("Sell all at month-end if SPY<SMA200 -> FLOT", dict(market="cash_m", park="FLOT")),
+        ("Sell all at month-end if SPY<SMA200 -> SHY", dict(market="cash_m", park="SHY")),
+        ("Sell all at month-end if SPY<SMA200 -> VCSH", dict(market="cash_m", park="VCSH")),
+        ("Sell all at month-end if SPY<SMA200 -> SHYG", dict(market="cash_m", park="SHYG")),
+        ("Sell all daily if SPY<SMA200 -> BIL", dict(market="cash", park="BIL")),
+        ("No new buys if SPY<SMA200, cash in BIL", dict(market="nobuy", park="BIL")),
+        ("C3 (3% below own SMA200), cash in BIL", dict(exit_rule="buffer", buffer=0.03, park="BIL")),
+        ("C3 + month-end SPY exit -> BIL", dict(exit_rule="buffer", buffer=0.03, market="cash_m", park="BIL")),
+    ]
+    rows = {}
+    for name, kw in tests:
+        eq, tr = run(**kw)
+        r = stats(eq, tr)
+        spy_m = spy[days] < spy_sma[days]
+        rows[name] = r
+    spy_eq = (1 + spy_ret[days]).cumprod(); spy_eq.iloc[0] = 1.0
+    rows["SPY buy & hold"] = stats(spy_eq)
+    df = pd.DataFrame(rows).T.round(2)
+    pd.set_option("display.width", 200)
+    print(f"Period {days[0].date()} .. {days[-1].date()}, stocks: {px.shape[1]}")
+    print(df.to_string())
+    me = [d for d in days if d in month_end]
+    out = sum(spy.at[d] < spy_sma.at[d] for d in me)
+    print(f"Month-ends with SPY<SMA200: {out} of {len(me)}")
+    last = bpx.index[-1]
+    print("Trailing 12m total return:", {c: round((bpx[c].iloc[-1] / bpx[c].asof(last - pd.Timedelta(days=365)) - 1) * 100, 2) for c in bpx})
     sys.exit()
 rows = {}
 for name, kw in variants.items():

@@ -1,0 +1,19 @@
+Period 2016-01-04 .. 2026-12-11, stocks: 327
+                                                 CAGR  MaxDD  Sharpe   Total  Trades/yr
+No SPY filter, cash idle                        14.36 -38.46    0.68  333.80     155.65
+No SPY filter, cash in BIL                      14.36 -38.46    0.68  333.71     155.65
+Sell all at month-end if SPY<SMA200 -> cash 0%   7.54 -26.91    0.47  121.32     157.11
+Sell all at month-end if SPY<SMA200 -> BIL       7.90 -26.91    0.49  129.60     157.11
+Sell all at month-end if SPY<SMA200 -> SHV       7.91 -26.91    0.49  129.98     157.11
+Sell all at month-end if SPY<SMA200 -> USFR      7.92 -26.91    0.49  130.13     157.11
+Sell all at month-end if SPY<SMA200 -> FLOT      7.86 -28.97    0.48  128.79     157.11
+Sell all at month-end if SPY<SMA200 -> SHY       7.83 -27.37    0.48  127.97     157.11
+Sell all at month-end if SPY<SMA200 -> VCSH      8.28 -27.37    0.50  138.60     157.11
+Sell all at month-end if SPY<SMA200 -> SHYG      8.94 -28.37    0.53  155.00     157.11
+Sell all daily if SPY<SMA200 -> BIL              7.15 -27.91    0.47  112.84     167.72
+No new buys if SPY<SMA200, cash in BIL          12.35 -26.91    0.65  257.25     141.38
+C3 (3% below own SMA200), cash in BIL           12.39 -25.55    0.66  258.85     164.34
+C3 + month-end SPY exit -> BIL                   7.05 -25.55    0.46  110.73     159.76
+SPY buy & hold                                  13.81 -33.72    0.82  311.37        NaN
+Month-ends with SPY<SMA200: 22 of 131
+Trailing 12m total return: {'BIL': np.float64(3.7), 'SHV': np.float64(3.62), 'SGOV': np.float64(3.77), 'USFR': np.float64(4.01), 'FLOT': np.float64(4.18), 'VCSH': np.float64(1.51), 'SHYG': np.float64(1.07), 'SHY': np.float64(1.86)}
