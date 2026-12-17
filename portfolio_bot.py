@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """Send the daily portfolio value to Telegram.
 
-Reads the holdings from portfolio.json, gets the last two daily closes of
-each stock from Yahoo Finance and posts the value and the day's change.
+Reads the holdings from portfolio.json, gets a year of daily closes for each
+stock and for SPY from Yahoo Finance, and posts a fixed-width table: value,
+today's change, SPY's change and its distance from its 200-day average, and
+per stock the change today, since purchase and from its own SMA200.
 Uses only the Python standard library.
+
+portfolio.json:
+  "cash": dollars in cash
+  "start_value": optional, account value at the start (for "Since start")
+  "positions": {"SYM": shares} or {"SYM": {"shares": n, "cost": avg price}}
 
 Required environment variables:
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID  - same as the good-news bot
@@ -20,30 +27,42 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from good_news_bot import send_telegram
 
 USER_AGENT = "Mozilla/5.0 (compatible; PortfolioTelegramBot/1.0)"
-CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=5d&interval=1d"
+CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=1y&interval=1d"
+SMA_DAYS = 200
 
 
 def load_portfolio(path):
+    """Return (cash, start_value or None, {symbol: (shares, cost or None)})."""
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    return float(data.get("cash", 0)), {k: float(v) for k, v in data["positions"].items()}
+    positions = {}
+    for sym, v in data["positions"].items():
+        if isinstance(v, dict):
+            cost = v.get("cost")
+            positions[sym] = (float(v["shares"]), float(cost) if cost else None)
+        else:
+            positions[sym] = (float(v), None)
+    start = data.get("start_value")
+    return float(data.get("cash", 0)), float(start) if start else None, positions
 
 
 def parse_chart(data):
-    """Return (last close, previous close, date of last close) from Yahoo chart JSON."""
+    """Return a quote dict from Yahoo chart JSON: last, prev, sma200, date."""
     result = data["chart"]["result"][0]
     closes = result["indicators"]["quote"][0]["close"]
     rows = [(t, c) for t, c in zip(result["timestamp"], closes) if c is not None]
     if not rows:
         raise ValueError("no closing prices")
-    last_t, last = rows[-1]
-    prev = rows[-2][1] if len(rows) > 1 else result["meta"].get("chartPreviousClose", last)
-    return last, prev, datetime.fromtimestamp(last_t).date()
+    values = [c for _, c in rows]
+    last = values[-1]
+    prev = values[-2] if len(values) > 1 else result["meta"].get("chartPreviousClose", last)
+    sma = sum(values[-SMA_DAYS:]) / SMA_DAYS if len(values) >= SMA_DAYS else None
+    return {"last": last, "prev": prev, "sma": sma,
+            "date": datetime.fromtimestamp(rows[-1][0]).date()}
 
 
 def fetch_quote(symbol, attempts=4, wait=5):
@@ -59,68 +78,80 @@ def fetch_quote(symbol, attempts=4, wait=5):
             time.sleep(wait * (attempt + 1))
 
 
-def compute(cash, positions, quotes):
+def pct(a, b):
+    return (a / b - 1) * 100 if b else None
+
+
+def compute(cash, positions, quotes, start_value=None):
     rows = []
-    for sym, shares in positions.items():
-        last, prev, _ = quotes[sym]
+    for sym, (shares, cost) in positions.items():
+        q = quotes[sym]
         rows.append({
             "symbol": sym,
-            "price": last,
-            "value": last * shares,
-            "change": (last - prev) * shares,
-            "pct": (last / prev - 1) * 100 if prev else 0.0,
+            "value": q["last"] * shares,
+            "change": (q["last"] - q["prev"]) * shares,
+            "today": pct(q["last"], q["prev"]),
+            "bought": pct(q["last"], cost) if cost else None,
+            "sma": pct(q["last"], q["sma"]) if q["sma"] else None,
         })
-    rows.sort(key=lambda r: r["change"], reverse=True)
-    invested = sum(r["value"] for r in rows)
+    rows.sort(key=lambda r: r["today"] or 0, reverse=True)
     change = sum(r["change"] for r in rows)
-    total = invested + cash
-    prev_total = total - change
+    total = sum(r["value"] for r in rows) + cash
     return {
         "rows": rows,
         "total": total,
-        "cash": cash,
         "change": change,
-        "pct": change / prev_total * 100 if prev_total else 0.0,
+        "pct": pct(total, total - change) or 0.0,
+        "since": (total - start_value, pct(total, start_value)) if start_value else None,
     }
 
 
-def money(x):
-    return f"${x:,.0f}"
+def fmt_pct(x, digits=1):
+    if x is None:
+        return "n/a"
+    return f"{x:+.{digits}f}%"
 
 
-def signed(x, fmt="{:,.0f}"):
-    return ("+" if x >= 0 else "−") + fmt.format(abs(x))
+def fmt_usd(x):
+    return f"{x:+,.0f}$"
 
 
-def build_message(summary, day, missing=(), spy=None):
-    icon = "🟢" if summary["change"] >= 0 else "🔴"
+def build_message(summary, day, spy=None, missing=()):
     lines = [
-        f"💼 <b>שווי התיק – {day:%d/%m/%Y}</b>",
-        "",
-        f"שווי כולל: <b>{money(summary['total'])}</b>",
-        f"{icon} שינוי יומי: <b>{signed(summary['change'])}$ "
-        f"({signed(summary['pct'], '{:.2f}')}%)</b>",
-        f"מזומן: {money(summary['cash'])}",
+        f"{'Date':<16}{day:%d/%m/%Y}",
+        f"{'Value':<16}${summary['total']:,.0f}",
+        f"{'Today':<16}{fmt_usd(summary['change'])} {fmt_pct(summary['pct'], 2)}",
     ]
-    if spy is not None:
-        last, prev = spy
-        pct = (last / prev - 1) * 100 if prev else 0.0
-        spy_icon = "🟢" if pct >= 0 else "🔴"
-        lines.append(f"{spy_icon} SPY: {last:,.2f} ({signed(pct, '{:.2f}')}%)")
-    lines.append("")
+    if spy:
+        lines.append(f"{'SPY today':<16}{fmt_pct(pct(spy['last'], spy['prev']), 2)}")
+    if summary["since"]:
+        usd, p = summary["since"]
+        lines.append(f"{'Since start':<16}{fmt_usd(usd)} {fmt_pct(p, 2)}")
+    if spy and spy["sma"]:
+        lines.append(f"{'SPY vs SMA200':<16}{fmt_pct(pct(spy['last'], spy['sma']))}")
+
+    show_bought = any(r["bought"] is not None for r in summary["rows"])
+    header = f"{'STOCK':<7}{'TODAY':<8}" + (f"{'BOUGHT':<8}" if show_bought else "") + "SMA200"
+    lines += ["", header]
     for r in summary["rows"]:
-        dot = "🟢" if r["change"] >= 0 else "🔴"
-        lines.append(
-            f"{dot} <b>{html.escape(r['symbol'])}</b> {r['price']:,.2f} "
-            f"({signed(r['pct'], '{:.1f}')}%) {signed(r['change'])}$ · {money(r['value'])}"
-        )
+        below = r["sma"] is not None and r["sma"] < 0
+        line = f"{r['symbol']:<7}{fmt_pct(r['today']):<8}"
+        if show_bought:
+            line += f"{fmt_pct(r['bought']):<8}"
+        line += fmt_pct(r["sma"]) + ("*" if below else "")
+        lines.append(line)
+
+    lines += ["", "TODAY = change today"]
+    if show_bought:
+        lines.append("BOUGHT = change since purchase")
+    lines += ["SMA200 = distance from own SMA200", "* = below its SMA200"]
     if missing:
-        lines += ["", "⚠️ אין מחיר עבור: " + ", ".join(html.escape(s) for s in missing)]
-    return "\n".join(lines)
+        lines += ["", "No price: " + ", ".join(missing)]
+    return "<pre>" + html.escape("\n".join(lines)) + "</pre>"
 
 
 def main():
-    cash, positions = load_portfolio(os.environ.get("PORTFOLIO_FILE", "portfolio.json"))
+    cash, start_value, positions = load_portfolio(os.environ.get("PORTFOLIO_FILE", "portfolio.json"))
     quotes, missing = {}, []
     for sym in positions:
         time.sleep(1)  # stay under Yahoo's rate limit
@@ -134,13 +165,13 @@ def main():
 
     spy = None
     try:
-        spy = fetch_quote("SPY")[:2]
+        spy = fetch_quote("SPY")
     except Exception as exc:
         print(f"SPY: {exc}", file=sys.stderr)
 
-    held = {s: n for s, n in positions.items() if s in quotes}
-    day = max(q[2] for q in quotes.values())
-    text = build_message(compute(cash, held, quotes), day, missing, spy)
+    held = {s: v for s, v in positions.items() if s in quotes}
+    day = max(q["date"] for q in quotes.values())
+    text = build_message(compute(cash, held, quotes, start_value), day, spy, missing)
 
     if os.environ.get("DRY_RUN") == "1":
         print(text)
