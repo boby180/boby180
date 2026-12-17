@@ -16,6 +16,8 @@ import html
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -44,10 +46,17 @@ def parse_chart(data):
     return last, prev, datetime.fromtimestamp(last_t).date()
 
 
-def fetch_quote(symbol):
+def fetch_quote(symbol, attempts=4, wait=5):
+    """Fetch one symbol, waiting and retrying when Yahoo rate-limits (HTTP 429)."""
     req = urllib.request.Request(CHART_URL.format(symbol), headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return parse_chart(json.load(resp))
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return parse_chart(json.load(resp))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 or attempt == attempts - 1:
+                raise
+            time.sleep(wait * (attempt + 1))
 
 
 def compute(cash, positions, quotes):
@@ -83,7 +92,7 @@ def signed(x, fmt="{:,.0f}"):
     return ("+" if x >= 0 else "−") + fmt.format(abs(x))
 
 
-def build_message(summary, day, missing=()):
+def build_message(summary, day, missing=(), spy=None):
     icon = "🟢" if summary["change"] >= 0 else "🔴"
     lines = [
         f"💼 <b>שווי התיק – {day:%d/%m/%Y}</b>",
@@ -92,8 +101,13 @@ def build_message(summary, day, missing=()):
         f"{icon} שינוי יומי: <b>{signed(summary['change'])}$ "
         f"({signed(summary['pct'], '{:.2f}')}%)</b>",
         f"מזומן: {money(summary['cash'])}",
-        "",
     ]
+    if spy is not None:
+        last, prev = spy
+        pct = (last / prev - 1) * 100 if prev else 0.0
+        spy_icon = "🟢" if pct >= 0 else "🔴"
+        lines.append(f"{spy_icon} SPY: {last:,.2f} ({signed(pct, '{:.2f}')}%)")
+    lines.append("")
     for r in summary["rows"]:
         dot = "🟢" if r["change"] >= 0 else "🔴"
         lines.append(
@@ -109,6 +123,7 @@ def main():
     cash, positions = load_portfolio(os.environ.get("PORTFOLIO_FILE", "portfolio.json"))
     quotes, missing = {}, []
     for sym in positions:
+        time.sleep(1)  # stay under Yahoo's rate limit
         try:
             quotes[sym] = fetch_quote(sym)
         except Exception as exc:  # one bad symbol should not stop the report
@@ -117,9 +132,15 @@ def main():
     if not quotes:
         sys.exit("No prices could be fetched")
 
+    spy = None
+    try:
+        spy = fetch_quote("SPY")[:2]
+    except Exception as exc:
+        print(f"SPY: {exc}", file=sys.stderr)
+
     held = {s: n for s, n in positions.items() if s in quotes}
     day = max(q[2] for q in quotes.values())
-    text = build_message(compute(cash, held, quotes), day, missing)
+    text = build_message(compute(cash, held, quotes), day, missing, spy)
 
     if os.environ.get("DRY_RUN") == "1":
         print(text)

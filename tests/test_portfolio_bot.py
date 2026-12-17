@@ -29,3 +29,10 @@ def test_compute_and_message():
 def test_portfolio_file_loads():
     cash, positions = bot.load_portfolio("portfolio.json")
     assert cash >= 0 and len(positions) == 20
+
+
+def test_message_shows_spy_change():
+    quotes = {"AAA": (110.0, 100.0, date(2026, 12, 15))}
+    s = bot.compute(0, {"AAA": 1}, quotes)
+    assert "SPY: 505.00 (+1.00%)" in bot.build_message(s, date(2026, 12, 15), spy=(505.0, 500.0))
+    assert "SPY" not in bot.build_message(s, date(2026, 12, 15))
