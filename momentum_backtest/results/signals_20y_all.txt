@@ -1,0 +1,30 @@
+Monthly only (no mid-month exit)
+3% below SMA200 (current rule)
+3 days below SMA50
+Volatility spike (20d vol > 2x 6m)
+Overextended (>50% above SMA200)
+Distribution day (vol>3x, -3%)
+Fibonacci 38.2% retracement
+Fibonacci 61.8% retracement
+Trailing stop 15% from high
+Trailing stop 25% from high
+Entry: only smooth momentum (ID below median)
+Entry: skip stocks >50% above SMA200
+Volatility targeting 20% (rest in T-bills)
+SPY {'CAGR%': np.float64(10.617285847041845), 'MaxDD%': np.float64(-55.18945654155753), 'Sharpe': np.float64(0.6174703711179164), 'Trades/yr': 0.0}
+stocks: 503
+                                               2006-2026 CAGR  2006-2026 MaxDD  Sharpe  Trades/yr  2006-2015 CAGR  2006-2015 MaxDD  2016-2026 CAGR  2016-2026 MaxDD
+signal                                                                                                                                                             
+Monthly only (no mid-month exit)                        24.56           -56.86    0.90     145.87           18.08           -56.86           31.94           -43.80
+3% below SMA200 (current rule)                          22.95           -47.54    0.92     157.05           17.37           -47.54           29.04           -40.90
+3 days below SMA50                                      13.09           -41.91    0.77     300.00            8.87           -41.91           17.30           -36.75
+Volatility spike (20d vol > 2x 6m)                      24.08           -57.22    0.90     149.41           17.78           -57.22           31.27           -44.39
+Overextended (>50% above SMA200)                        16.66           -55.27    0.79     239.06           15.42           -55.27           18.84           -39.45
+Distribution day (vol>3x, -3%)                          23.53           -56.90    0.89     170.71           16.22           -56.90           31.75           -40.81
+Fibonacci 38.2% retracement                             19.47           -42.05    0.88     193.25           15.54           -42.05           23.77           -33.53
+Fibonacci 61.8% retracement                             24.02           -51.71    0.92     149.21           18.70           -51.71           30.15           -43.26
+Trailing stop 15% from high                             16.63           -53.38    0.78     217.66           11.83           -53.38           21.99           -33.26
+Trailing stop 25% from high                             23.27           -57.34    0.93     164.40           15.99           -57.34           31.60           -36.72
+Entry: only smooth momentum (ID below median)           20.00           -55.90    0.79     166.70           15.51           -55.90           24.98           -42.81
+Entry: skip stocks >50% above SMA200                    20.99           -58.55    0.85     180.17           16.12           -58.55           26.73           -42.41
+Volatility targeting 20% (rest in T-bills)              20.01           -42.25    0.95     145.87           18.17           -42.25           22.77           -41.69
