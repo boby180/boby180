@@ -1,11 +1,9 @@
 name: Daily portfolio value to Telegram
 
-# Tuesday–Saturday at 03:55 UTC = 05:55 Israel time in winter (06:55 in
-# summer time), reporting the previous US trading day's closing prices.
-# GitHub may start scheduled runs late, sometimes by hours.
+# Started Tuesday–Saturday at about 06:00 Israel time by a Claude scheduled
+# task, reporting the previous US trading day's closing prices. GitHub's own
+# cron ran hours late, so there is no schedule here.
 on:
-  schedule:
-    - cron: "55 3 * * 2-6"
   workflow_dispatch:
 
 jobs:
